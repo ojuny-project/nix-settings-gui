@@ -287,6 +287,9 @@ pub(super) fn commit_message_dialog(app: &Rc<App>, tx: &Tx) {
                     let _ = tx.send_blocking(Msg::GitSynced(result));
                 });
             }
+            if response == gtk::ResponseType::Cancel || response == gtk::ResponseType::DeleteEvent {
+                let _ = tx.send_blocking(Msg::GitSyncCancelled);
+            }
             dialog.close();
         });
     }

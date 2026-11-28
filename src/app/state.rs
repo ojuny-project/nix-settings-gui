@@ -56,6 +56,7 @@ pub(super) enum Msg {
     GitPulledOnOpen(Result<(), String>),
     GitSaveChecked(Result<bool, String>),
     GitSynced(Result<String, String>),
+    GitSyncCancelled,
     InputsSaved(Result<(), String>),
     InputCheckProgress {
         epoch: u64,

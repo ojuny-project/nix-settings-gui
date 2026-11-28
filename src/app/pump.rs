@@ -251,15 +251,13 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
         }
         Msg::Saved(Ok(count)) => {
             app.status.set_text(&format!("Saved {count} file(s)"));
-            let pending = app.pending_rebuild.replace(false);
-            if pending {
-                run_rebuild(app);
-            }
             app.invalidate_wallpaper();
             rescan(app, tx);
             clear_busy(app);
-            if app.config.borrow().auto_git_sync {
+            if app.config.borrow().auto_git_sync && !app.base.borrow().is_empty() {
                 start_save_sync(app, tx);
+            } else if app.pending_rebuild.get() {
+                finish_pending_rebuild(app);
             }
         }
         Msg::Saved(Err(e)) => {
@@ -351,15 +349,27 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
             app.status.set_text("Git: commit changes");
             commit_message_dialog(app, tx);
         }
-        Msg::GitSaveChecked(Ok(false)) => app.status.set_text("Git: nothing to commit"),
+        Msg::GitSaveChecked(Ok(false)) => {
+            app.status.set_text("Git: nothing to commit");
+            finish_pending_rebuild(app);
+        }
         Msg::GitSaveChecked(Err(e)) => {
             app.status.set_text("Git: sync skipped");
             show_error(&app.window, &e);
+            finish_pending_rebuild(app);
         }
-        Msg::GitSynced(Ok(_)) => app.status.set_text("Git: synced"),
+        Msg::GitSynced(Ok(_)) => {
+            app.status.set_text("Git: synced");
+            finish_pending_rebuild(app);
+        }
         Msg::GitSynced(Err(e)) => {
             app.status.set_text("Git sync failed");
             show_error(&app.window, &e);
+            finish_pending_rebuild(app);
+        }
+        Msg::GitSyncCancelled => {
+            app.status.set_text("Git: sync cancelled");
+            finish_pending_rebuild(app);
         }
         Msg::InputsSaved(Ok(())) => {
             app.status.set_text("Flake inputs saved");
@@ -469,6 +479,12 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
                 done(result.clone());
             }
         }
+    }
+}
+
+fn finish_pending_rebuild(app: &Rc<App>) {
+    if app.pending_rebuild.replace(false) {
+        run_rebuild(app);
     }
 }
 

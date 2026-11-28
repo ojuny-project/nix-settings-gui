@@ -415,12 +415,12 @@ pub(super) fn run_rebuild(app: &Rc<App>) {
     }
     let wrapped = if on_success.is_empty() {
         format!(
-            "status=0; {command} || status=$?; printf \"%s\" \"$status\" > \"{}\"; read; exit \"$status\"",
+            "build_status=0; {command} || build_status=$?; printf \"%s\" \"$build_status\" > \"{}\"; read; exit \"$build_status\"",
             status.display()
         )
     } else {
         format!(
-            "status=0; {command} || status=$?; if [ \"$status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$status\" > \"{}\"; read; exit \"$status\"",
+            "build_status=0; {command} || build_status=$?; if [ \"$build_status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$build_status\" > \"{}\"; read; exit \"$build_status\"",
             status.display()
         )
     };
