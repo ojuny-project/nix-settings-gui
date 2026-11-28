@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::glib;
@@ -392,13 +393,50 @@ pub(super) fn run_rebuild(app: &Rc<App>) {
         app.status.set_text("No rebuild command configured");
         return;
     };
+    let reload = config.environment_reload_command.clone();
     drop(config);
-    match spawn_in_terminal(app, &command) {
-        Ok(()) => app.status.set_text("Rebuild started in terminal"),
+    let status = std::env::temp_dir().join(format!("nsg-rebuild-{}.status", std::process::id()));
+    let _ = std::fs::remove_file(&status);
+    let wrapped = format!(
+        "{command}; printf \"%s\" \"$?\" > \"{}\"",
+        status.display()
+    );
+    match spawn_in_terminal(app, &wrapped) {
+        Ok(()) => {
+            app.status.set_text("Rebuild started in terminal");
+            if let Some(reload) = reload.filter(|value| !value.trim().is_empty()) {
+                arm_reload_watcher(status, reload);
+            }
+        }
         Err(error) => app
             .status
             .set_text(&format!("Cannot start rebuild: {error}")),
     }
+}
+
+/// Wait for the rebuild command to write its exit status, then run the
+/// configured environment reload in this user session.
+fn arm_reload_watcher(status: PathBuf, reload: String) {
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        while std::time::Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(&status) {
+                let code = text.trim().to_string();
+                let _ = std::fs::remove_file(&status);
+                if code == "0" {
+                    let command = format!(
+                        "if command -v ojuny-login-splash >/dev/null 2>&1; then ojuny-login-splash --seconds 10 >/dev/null 2>&1 & fi; {reload}"
+                    );
+                    let _ = std::process::Command::new("sh")
+                        .arg("-c")
+                        .arg(command)
+                        .status();
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
 }
 
 /// Spawn `command` in the configured terminal, or through a shell when no
@@ -519,6 +557,38 @@ mod tests {
             changes_action(gtk::ResponseType::DeleteEvent),
             ChangesAction::Cancel
         );
+    }
+
+    #[test]
+    fn runs_the_reload_after_a_successful_status() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let status = std::env::temp_dir().join(format!(
+            "nsg-rebuild-status-{}-{stamp}",
+            std::process::id()
+        ));
+        let marker = std::env::temp_dir().join(format!(
+            "nsg-rebuild-reload-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&status);
+        let _ = std::fs::remove_file(&marker);
+        std::fs::write(&status, "0").unwrap();
+        arm_reload_watcher(
+            status.clone(),
+            format!("printf reload > \"{}\"", marker.display()),
+        );
+        for _ in 0..50 {
+            if marker.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(marker.exists(), "the reload did not run");
+        assert!(!status.exists(), "the status file was not removed");
+        let _ = std::fs::remove_file(&marker);
     }
 
     #[test]

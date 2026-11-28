@@ -275,9 +275,9 @@ pub(crate) const FEATURES: &[Feature] = &[
         path: "autoRotation",
         label: "Auto rotation",
         group: "",
-        control: FeatureControl::Dropdown(&["automatic", "never"]),
-        default: "\"never\"",
-        description: "Automatic rotation policy for convertible outputs.",
+        control: FeatureControl::Toggle,
+        default: "false",
+        description: "Rotate the output automatically from the accelerometer.",
     },
     Feature {
         path: "autoHdr",

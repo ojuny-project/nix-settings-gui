@@ -53,7 +53,7 @@ Core keys:
 | `reflection` | enum | `none` |
 | `focusAtStartup` | bool | `false` |
 | `brightness` | number | `1.0` |
-| `autoRotation` | enum | `never` |
+| `autoRotation` | bool | `false` |
 | `autoHdr` | bool | `false` |
 
 Grouped keys:

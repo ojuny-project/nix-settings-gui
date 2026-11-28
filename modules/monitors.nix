@@ -66,7 +66,7 @@ in
         reflection = mkEnum [ "none" "horizontal" "vertical" "both" ] "none" "Reflection applied to the output.";
         focusAtStartup = mkBool false "Focus this output when the session starts.";
         brightness = mkNumber 1.0 "Output brightness multiplier.";
-        autoRotation = mkEnum [ "automatic" "never" ] "never" "Automatic rotation policy.";
+        autoRotation = mkBool false "Rotate the output automatically from the accelerometer.";
         autoHdr = mkBool false "Let the compositor decide HDR automatically.";
 
         match = mkGroup "Identity fields used to match the output instead of, or in addition to, its name." {
