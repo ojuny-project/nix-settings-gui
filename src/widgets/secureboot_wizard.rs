@@ -496,9 +496,7 @@ pub(crate) fn open_repair(
                         return;
                     }
                 };
-                let commands = vec![format!(
-                    "sbctl enroll-keys --microsoft && {marker}"
-                )];
+                let commands = vec![format!("sbctl enroll-keys --microsoft && {marker}")];
                 let log = gtk::Label::new(None);
                 run_commands(&ctx, &commands, &log, &on_done);
             }

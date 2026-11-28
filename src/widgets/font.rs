@@ -30,7 +30,12 @@ fn installed_families() -> HashSet<String> {
 }
 
 fn styled_label(family: &str, size: i32, text: &str) -> gtk::Label {
-    let label = gtk::Label::builder().label(text).xalign(0.0).wrap(true).max_width_chars(24).build();
+    let label = gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .wrap(true)
+        .max_width_chars(24)
+        .build();
     let mut description = pango::FontDescription::new();
     description.set_family(family);
     description.set_absolute_size(size as f64 * pango::SCALE as f64);

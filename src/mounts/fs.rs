@@ -46,7 +46,10 @@ pub fn default_options(fs_type: &str) -> &'static [&'static str] {
 /// Whether the boot fsck stage should run for this type. NTFS and exFAT have no
 /// guaranteed fsck helper in the boot environment.
 pub fn fsck(fs_type: &str) -> bool {
-    !matches!(fs_type.to_ascii_lowercase().as_str(), "ntfs" | "ntfs3" | "exfat" | "tmpfs")
+    !matches!(
+        fs_type.to_ascii_lowercase().as_str(),
+        "ntfs" | "ntfs3" | "exfat" | "tmpfs"
+    )
 }
 
 /// The type a bare `ntfs` choice should be written as, given the driver pick.
@@ -156,7 +159,10 @@ mod tests {
 
     #[test]
     fn tmpfs_needs_size_and_mode() {
-        assert_eq!(requirements("tmpfs"), &[Requirement::Size, Requirement::Mode]);
+        assert_eq!(
+            requirements("tmpfs"),
+            &[Requirement::Size, Requirement::Mode]
+        );
         assert!(!fsck("tmpfs"));
     }
 

@@ -28,8 +28,7 @@ pub fn install(display: &gtk::gdk::Display) {
 }
 
 fn install_in(display: &gtk::gdk::Display, theme_dir: &Path) {
-    let settings = gtk::Settings::default()
-        .unwrap_or_else(|| gtk::Settings::for_display(display));
+    let settings = gtk::Settings::default().unwrap_or_else(|| gtk::Settings::for_display(display));
     let active = settings
         .gtk_icon_theme_name()
         .map(|name| name.to_string())
@@ -80,10 +79,7 @@ mod tests {
 
     #[test]
     fn an_empty_theme_still_gets_the_standard_fallback() {
-        assert_eq!(
-            inherits_chain("  ").as_deref(),
-            Some("Adwaita,hicolor")
-        );
+        assert_eq!(inherits_chain("  ").as_deref(), Some("Adwaita,hicolor"));
     }
 
     #[test]
@@ -101,10 +97,7 @@ mod tests {
         let Some(display) = gtk::gdk::Display::default() else {
             return;
         };
-        let root = std::env::temp_dir().join(format!(
-            "nsg-icon-fallback-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("nsg-icon-fallback-{}", std::process::id()));
         let bare = root.join("Bare");
         std::fs::create_dir_all(bare.join("16x16/apps")).unwrap();
         std::fs::write(
@@ -133,8 +126,8 @@ mod tests {
         theme.set_theme_name(Some("Bare"));
         assert!(!theme.has_icon("ojuny-test-symbolic"));
 
-        let settings = gtk::Settings::default()
-            .unwrap_or_else(|| gtk::Settings::for_display(&display));
+        let settings =
+            gtk::Settings::default().unwrap_or_else(|| gtk::Settings::for_display(&display));
         let original = settings.gtk_icon_theme_name();
         settings.set_gtk_icon_theme_name(Some("Bare"));
         install_in(&display, &fallback);

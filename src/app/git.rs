@@ -340,10 +340,16 @@ mod tests {
         ));
         assert!(commit_file(&seed, "file.txt", "one"));
         assert!(git_in(&seed, &["push", "-u", "origin", "main"]));
-        assert!(git_in(&origin, &["symbolic-ref", "HEAD", "refs/heads/main"]));
+        assert!(git_in(
+            &origin,
+            &["symbolic-ref", "HEAD", "refs/heads/main"]
+        ));
         assert!(git_in(&root, &["clone", "origin.git", "work"]));
         assert!(git_in(&work, &["config", "user.name", "test"]));
-        assert!(git_in(&work, &["config", "user.email", "test@example.invalid"]));
+        assert!(git_in(
+            &work,
+            &["config", "user.email", "test@example.invalid"]
+        ));
         assert!(git_in(
             &work,
             &["config", "--add", "branch.main.merge", "refs/heads/main"]

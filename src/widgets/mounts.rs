@@ -4,11 +4,11 @@ use super::context::{BuildContext, ChangeHook, TerminalRun};
 use super::editor::Editor;
 use super::nix::unwrap_modifiers;
 use super::submodule::hook_notify;
+use crate::model::Record;
 use crate::mounts::{
     detect, fs, migrate, paths, scan_file_systems, serialize_file_systems, ExtraField, Identity,
     MountRow,
 };
-use crate::model::Record;
 use gtk::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -359,10 +359,7 @@ enum OverviewSelection {
     Partition { path: String },
 }
 
-fn build_overview(
-    list: &gtk::ListBox,
-    entries: &Rc<RefCell<Vec<OverviewSelection>>>,
-) {
+fn build_overview(list: &gtk::ListBox, entries: &Rc<RefCell<Vec<OverviewSelection>>>) {
     while let Some(child) = list.first_child() {
         list.remove(&child);
     }
@@ -396,11 +393,9 @@ fn build_overview(
                 && !part.mounted
                 && part.parttype.as_deref() != Some(detect::ESP_PARTTYPE)
         }) {
-            entries
-                .borrow_mut()
-                .push(OverviewSelection::Partition {
-                    path: part.path.clone(),
-                });
+            entries.borrow_mut().push(OverviewSelection::Partition {
+                path: part.path.clone(),
+            });
             let text = format!(
                 "{}  {}  no filesystem",
                 part.name,
@@ -611,8 +606,7 @@ fn edit_dialog<F: Fn(MountRow) + 'static>(
 
     let nofail = gtk::Switch::new();
     nofail.set_active(
-        initial.options.iter().any(|option| option == "nofail")
-            || initial.mountpoint.is_empty(),
+        initial.options.iter().any(|option| option == "nofail") || initial.mountpoint.is_empty(),
     );
     let read_only = gtk::Switch::new();
     read_only.set_active(initial.options.iter().any(|option| option == "ro"));
@@ -716,8 +710,9 @@ fn edit_dialog<F: Fn(MountRow) + 'static>(
                     2 => 4,
                     _ => 0,
                 };
-                let mode =
-                    (bits(owner.selected()) << 6) | (bits(group.selected()) << 3) | bits(others.selected());
+                let mode = (bits(owner.selected()) << 6)
+                    | (bits(group.selected()) << 3)
+                    | bits(others.selected());
                 let umask = 0o777 & !mode;
                 // SAFETY: geteuid and getegid have no preconditions.
                 options.push(format!("uid={}", unsafe { libc::geteuid() }));
@@ -775,8 +770,10 @@ fn edit_dialog<F: Fn(MountRow) + 'static>(
                 needed_for_boot: false,
                 extras,
             };
-            let missing =
-                fs::missing_requirements(updated.fs_type.as_deref().unwrap_or(""), &updated.options);
+            let missing = fs::missing_requirements(
+                updated.fs_type.as_deref().unwrap_or(""),
+                &updated.options,
+            );
             if !missing.is_empty() {
                 error.set_text(&format!(
                     "Still required: {}.",
@@ -829,7 +826,17 @@ fn is_managed_option(option: &str) -> bool {
     let name = option.split('=').next().unwrap_or("");
     matches!(
         name,
-        "nofail" | "ro" | "uid" | "gid" | "umask" | "fmask" | "dmask" | "subvol" | "subvolid" | "size" | "mode"
+        "nofail"
+            | "ro"
+            | "uid"
+            | "gid"
+            | "umask"
+            | "fmask"
+            | "dmask"
+            | "subvol"
+            | "subvolid"
+            | "size"
+            | "mode"
     )
 }
 
@@ -862,10 +869,7 @@ fn display_name(row: &MountRow, names: &[(String, String)]) -> String {
                 .find(|(known, _)| known == uuid)
                 .map(|(_, name)| name.clone())
                 .unwrap_or_else(|| uuid.to_string()),
-            None => row
-                .device
-                .clone()
-                .unwrap_or_else(|| "-".to_string()),
+            None => row.device.clone().unwrap_or_else(|| "-".to_string()),
         },
     }
 }
@@ -939,8 +943,7 @@ fn validate_new(row: &MountRow, rows: &[MountRow]) -> Result<(), String> {
         return Err(message);
     }
     if rows.iter().any(|known| {
-        known.mountpoint == row.mountpoint
-            || (known.device.is_some() && known.device == row.device)
+        known.mountpoint == row.mountpoint || (known.device.is_some() && known.device == row.device)
     }) {
         return Err("That drive is already mounted or the location is used.".to_string());
     }
@@ -978,10 +981,7 @@ pub(crate) fn mounts_validation_error(rows: &Rc<RefCell<Vec<MountRow>>>) -> Opti
             return Some(format!("{normalized} is used by more than one mount."));
         }
         seen.push(normalized);
-        let missing = fs::missing_requirements(
-            row.fs_type.as_deref().unwrap_or(""),
-            &row.options,
-        );
+        let missing = fs::missing_requirements(row.fs_type.as_deref().unwrap_or(""), &row.options);
         if !missing.is_empty() {
             return Some(format!(
                 "{} needs {}.",

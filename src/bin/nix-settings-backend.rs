@@ -169,9 +169,16 @@ fn serve_http(
     let reply = if !request_line.starts_with("POST /rpc ") {
         http_reply(404, &rpc_error(Value::Null, -32601, "use POST /rpc"))
     } else if !authorized {
-        http_reply(401, &rpc_error(Value::Null, -32001, "missing or invalid token"))
+        http_reply(
+            401,
+            &rpc_error(Value::Null, -32001, "missing or invalid token"),
+        )
     } else if !origin_ok {
-        http_reply(403, &rpc_error(Value::Null, -32002, "origin is not allowed"))    } else {
+        http_reply(
+            403,
+            &rpc_error(Value::Null, -32002, "origin is not allowed"),
+        )
+    } else {
         let request = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
         let mut guard = session.lock().unwrap_or_else(|error| error.into_inner());
         http_reply(200, &handle(&mut guard, request))
@@ -248,7 +255,10 @@ fn handle(session: &mut Option<Session>, request: Value) -> Value {
             }))
         }),
         "control.get" => with_session(session, |session| {
-            let path = params.get("path").and_then(Value::as_str).unwrap_or_default();
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             session
                 .record(path)
                 .map(|record| Ok(record_json(record)))
@@ -272,14 +282,15 @@ fn handle(session: &mut Option<Session>, request: Value) -> Value {
             Ok(json!({ "staged": true }))
         }),
         "control.reset" => with_session(session, |session| {
-            let path = params.get("path").and_then(Value::as_str).unwrap_or_default();
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             session.staged.remove(path);
             Ok(json!({ "staged": false }))
         }),
         "edits.preview" => with_session(session, |session| {
-            let edits = session
-                .pending_edits()
-                .map_err(|error| (-32012, error))?;
+            let edits = session.pending_edits().map_err(|error| (-32012, error))?;
             Ok(json!({
                 "edits": edits.iter().map(|edit| json!({
                     "file": edit.file,
@@ -292,17 +303,15 @@ fn handle(session: &mut Option<Session>, request: Value) -> Value {
             }))
         }),
         "edits.apply" => with_session(session, |session| {
-            let edits = session
-                .pending_edits()
-                .map_err(|error| (-32012, error))?;
+            let edits = session.pending_edits().map_err(|error| (-32012, error))?;
             if edits.is_empty() {
                 return Ok(json!({ "files": 0 }));
             }
             match edit::apply(&edits, &session.root) {
                 Ok(files) => {
                     session.staged.clear();
-                    session.scanned = scan::scan_root(&session.root)
-                        .map_err(|error| (-32013, error))?;
+                    session.scanned =
+                        scan::scan_root(&session.root).map_err(|error| (-32013, error))?;
                     Ok(json!({ "files": files }))
                 }
                 Err(error) => Err((-32012, error)),
@@ -321,7 +330,9 @@ fn with_session(
     session: &mut Option<Session>,
     f: impl FnOnce(&mut Session) -> Result<Value, (i32, String)>,
 ) -> Result<Value, (i32, String)> {
-    let session = session.as_mut().ok_or((-32000, "no open session".to_string()))?;
+    let session = session
+        .as_mut()
+        .ok_or((-32000, "no open session".to_string()))?;
     f(session)
 }
 
@@ -356,11 +367,14 @@ fn rpc_error_with_id(id: Value, code: i32, message: &str) -> Value {
 fn default_token_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+        })?;
     Some(base.join("nix-settings-backend").join("token"))
 }
 
-fn load_or_create_token(path: &std::path::Path) -> Result<String, String> {    if let Ok(token) = std::fs::read_to_string(path) {
+fn load_or_create_token(path: &std::path::Path) -> Result<String, String> {
+    if let Ok(token) = std::fs::read_to_string(path) {
         let token = token.trim().to_string();
         if !token.is_empty() {
             return Ok(token);

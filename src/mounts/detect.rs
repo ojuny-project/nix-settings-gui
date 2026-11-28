@@ -223,12 +223,7 @@ pub fn internal_candidates(devices: &BlockDevices) -> Vec<MountCandidate> {
 fn is_unmountable_type(fstype: &str) -> bool {
     matches!(
         fstype,
-        "swap"
-            | "crypto_LUKS"
-            | "LVM2_member"
-            | "linux_raid_member"
-            | "zfs_member"
-            | "BitLocker"
+        "swap" | "crypto_LUKS" | "LVM2_member" | "linux_raid_member" | "zfs_member" | "BitLocker"
     )
 }
 
@@ -253,21 +248,13 @@ fn disk_free_bytes(disk: &Device) -> u64 {
 }
 
 fn has_mounted_child(disk: &Device) -> bool {
-    disk.is_mounted()
-        || disk
-            .children
-            .iter()
-            .any(|child| child.is_mounted())
+    disk.is_mounted() || disk.children.iter().any(|child| child.is_mounted())
 }
 
 fn is_internal_disk(disk: &Device, protected: &[String], thunderbolt: &[String]) -> bool {
     disk.kind == "disk"
         && !protected.contains(&disk.name)
-        && !is_external(
-            disk,
-            &canonical_sysfs_block_path(&disk.name),
-            thunderbolt,
-        )
+        && !is_external(disk, &canonical_sysfs_block_path(&disk.name), thunderbolt)
 }
 
 /// Internal disks that are not the boot, root or Nix disk and have no mounted
@@ -438,9 +425,7 @@ pub fn overview(devices: &BlockDevices) -> Vec<OverviewDisk> {
             })
             .collect();
         let has_unformatted = partitions.iter().any(|part| {
-            part.fstype.is_none()
-                && !part.mounted
-                && part.parttype.as_deref() != Some(ESP_PARTTYPE)
+            part.fstype.is_none() && !part.mounted && part.parttype.as_deref() != Some(ESP_PARTTYPE)
         });
         let free = disk_free_bytes(disk);
         if free == 0 && !has_unformatted {
@@ -552,7 +537,11 @@ mod tests {
     fn usb_disk_with_rm_false_is_external() {
         let parsed = parse_lsblk(SAMPLE).expect("json");
         let disk = &parsed.blockdevices[0];
-        assert!(is_external(disk, "/sys/devices/.../usb1/1-4/block/sdb", &[]));
+        assert!(is_external(
+            disk,
+            "/sys/devices/.../usb1/1-4/block/sdb",
+            &[]
+        ));
     }
 
     #[test]
@@ -577,8 +566,14 @@ mod tests {
     #[test]
     fn extracts_the_controller_bdf() {
         let path = "/sys/devices/pci0000:00/0000:00:1d.0/0000:05:00.0/0000:06:00.0/0000:07:00.0/domain0/device";
-        assert_eq!(bdf_from_controller_path(path).as_deref(), Some("0000:07:00.0"));
-        assert_eq!(bdf_from_controller_path("/sys/devices/virtual/block/loop0"), None);
+        assert_eq!(
+            bdf_from_controller_path(path).as_deref(),
+            Some("0000:07:00.0")
+        );
+        assert_eq!(
+            bdf_from_controller_path("/sys/devices/virtual/block/loop0"),
+            None
+        );
     }
 
     #[test]

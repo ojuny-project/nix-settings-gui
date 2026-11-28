@@ -9,6 +9,4 @@ pub mod migrate;
 pub mod paths;
 pub mod row;
 
-pub use row::{
-    scan_file_systems, serialize_file_systems, ExtraField, Identity, MountRow,
-};
+pub use row::{scan_file_systems, serialize_file_systems, ExtraField, Identity, MountRow};

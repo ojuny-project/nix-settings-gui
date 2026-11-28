@@ -239,9 +239,7 @@ pub(crate) fn attr_key(raw: &str) -> String {
             .next()
             .map(|c| c.is_ascii_alphabetic() || c == '_')
             .unwrap_or(false)
-        && raw
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+        && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if valid {
         raw.to_string()
     } else {

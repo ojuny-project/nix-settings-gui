@@ -200,26 +200,35 @@ struct Client {
 }
 
 static CLIENT: OnceLock<Client> = OnceLock::new();
+static VALIDATION_CLIENT: OnceLock<Client> = OnceLock::new();
 static HOVER_URI_COUNTER: AtomicU64 = AtomicU64::new(0);
 static VALIDATE_URI_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The owner thread owns the single nixd session for the life of the process.
 /// It is the thread that spawns nixd, so `PR_SET_PDEATHSIG` tracks the whole
 /// process rather than any short-lived caller thread.
+fn spawn_client() -> Client {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    std::thread::spawn(move || {
+        let mut manager = Manager {
+            session: None,
+            key: String::new(),
+        };
+        while let Ok(job) = rx.recv() {
+            job(&mut manager);
+        }
+    });
+    Client { tx }
+}
+
 fn client() -> &'static Client {
-    CLIENT.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            let mut manager = Manager {
-                session: None,
-                key: String::new(),
-            };
-            while let Ok(job) = rx.recv() {
-                job(&mut manager);
-            }
-        });
-        Client { tx }
-    })
+    CLIENT.get_or_init(spawn_client)
+}
+
+/// Package validation runs on its own owner thread and its own nixd, so a slow
+/// options evaluation cannot queue ahead of a save.
+fn validation_client() -> &'static Client {
+    VALIDATION_CLIENT.get_or_init(spawn_client)
 }
 
 /// Open the owner thread so the instance is ready from launch.
@@ -239,6 +248,8 @@ pub fn warm(flake_path: Option<&str>) {
 }
 
 fn with_session<T>(
+    client: &'static Client,
+    timeout: Duration,
     key: String,
     config: Value,
     f: impl FnOnce(&mut Session) -> Result<T, String> + Send + 'static,
@@ -247,25 +258,47 @@ where
     T: Send + 'static,
 {
     let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let (child_tx, child_rx) = std::sync::mpsc::channel();
     let job: Job = Box::new(move |manager: &mut Manager| {
         let result = match manager.ensure(&key, &config) {
-            Ok(session) => f(session),
+            Ok(session) => {
+                let _ = child_tx.send(session.child_handle());
+                f(session)
+            }
             Err(e) => Err(e),
         };
         let _ = result_tx.send(result);
     });
-    client()
+    client
         .tx
         .send(job)
         .map_err(|_| "nixd owner thread is gone".to_string())?;
-    result_rx
-        .recv()
-        .map_err(|_| "nixd owner thread dropped the request".to_string())?
+    match result_rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            if let Ok(child) = child_rx.try_recv() {
+                if let Ok(mut child) = child.lock() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+            shutdown_client(client);
+            Err("nixd request timed out".to_string())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("nixd owner thread dropped the request".to_string())
+        }
+    }
+}
+
+fn shutdown_client(client: &'static Client) {
+    let job: Job = Box::new(|manager: &mut Manager| manager.shutdown());
+    let _ = client.tx.send(job);
 }
 
 pub fn shutdown_nixd() {
-    let job: Job = Box::new(|manager: &mut Manager| manager.shutdown());
-    let _ = client().tx.send(job);
+    shutdown_client(client());
+    shutdown_client(validation_client());
 }
 
 /// Ask nixd for hover information about an option path in the given flake.
@@ -289,22 +322,28 @@ pub fn query_hover(flake_path: &str, target: &str, option_path: &str) -> Result<
         "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "nix", "version": 1, "text": text } }
     });
-    with_session(key, config, move |session| -> Result<String, String> {
-        session.notify(&did_open)?;
-        let id = session.next_id;
-        session.next_id += 1;
-        let hover = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "textDocument/hover",
-            "params": {
-                "textDocument": { "uri": uri },
-                "position": { "line": 1, "character": leaf_column }
-            }
-        });
-        let result = session.request(id, &hover)?;
-        Ok(render_hover(&result))
-    })
+    with_session(
+        client(),
+        Duration::from_secs(5),
+        key,
+        config,
+        move |session| -> Result<String, String> {
+            session.notify(&did_open)?;
+            let id = session.next_id;
+            session.next_id += 1;
+            let hover = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": { "uri": uri },
+                    "position": { "line": 1, "character": leaf_column }
+                }
+            });
+            let result = session.request(id, &hover)?;
+            Ok(render_hover(&result))
+        },
+    )
 }
 
 /// The nixpkgs expression nixd should evaluate. Mirrors the VSCodium nix-ide
@@ -331,6 +370,7 @@ pub struct Session {
     child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
     reader: BufReader<ChildStdout>,
+    config: Value,
     nixpkgs: String,
     next_id: i64,
 }
@@ -360,6 +400,7 @@ impl Session {
             child,
             stdin,
             reader,
+            config: config.clone(),
             nixpkgs,
             next_id: 2,
         })
@@ -397,8 +438,33 @@ impl Session {
         }
     }
 
+    fn child_handle(&self) -> Arc<Mutex<Child>> {
+        Arc::clone(&self.child)
+    }
+
     fn notify(&mut self, value: &Value) -> Result<(), String> {
         write_message(&mut self.stdin, value).map_err(|e| e.to_string())
+    }
+
+    fn reply_to_request(&mut self, msg: &Value) -> Result<(), String> {
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let Some(id) = msg.get("id").cloned() else {
+            return Ok(());
+        };
+        let result = if method == "workspace/configuration" {
+            let count = msg
+                .pointer("/params/items")
+                .and_then(Value::as_array)
+                .map(|items| items.len())
+                .unwrap_or(0);
+            Value::Array(vec![self.config.clone(); count])
+        } else {
+            Value::Null
+        };
+        let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
+        write_message(&mut self.stdin, &reply).map_err(|e| e.to_string())
     }
 
     fn request(&mut self, want: i64, value: &Value) -> Result<Value, String> {
@@ -406,10 +472,7 @@ impl Session {
         loop {
             let msg = read_message(&mut self.reader).map_err(|e| e.to_string())?;
             if msg.get("method").and_then(Value::as_str).is_some() {
-                if let Some(id) = msg.get("id").cloned() {
-                    let reply = json!({"jsonrpc": "2.0", "id": id, "result": Value::Null});
-                    let _ = write_message(&mut self.stdin, &reply);
-                }
+                self.reply_to_request(&msg)?;
                 continue;
             }
             if msg.get("id").and_then(Value::as_i64) == Some(want) {
@@ -433,10 +496,7 @@ impl Session {
                 return Ok(collect_diagnostics(&msg));
             }
             if method.is_some() {
-                if let Some(id) = msg.get("id").cloned() {
-                    let reply = json!({"jsonrpc": "2.0", "id": id, "result": Value::Null});
-                    let _ = write_message(&mut self.stdin, &reply);
-                }
+                self.reply_to_request(&msg)?;
             }
         }
     }
@@ -460,12 +520,12 @@ fn did_open(uri: &str, text: &str) -> Value {
 /// The diagnostic messages nixd reports for changed assignments, as
 /// `"<path>: <message>"` lines to show the user.
 ///
-/// All assignments share one nixd session, and the session is bounded by a short
-/// watchdog. Evaluating the flake's `nixpkgs` input can take a long time (or
-/// stall outright); when that happens the read fails and this returns `Err`, so
-/// the caller saves without validation instead of hanging. `progress` is called
-/// with `(checked, total)` before each assignment so the caller can show how far
-/// along the validation is.
+/// All assignments share one validation session, and the session runs on its
+/// own owner thread so a slow options scan cannot queue ahead of it. The request
+/// is bounded by a 30 s watchdog; when it expires the nixd child is killed and
+/// this returns `Err`, so the caller saves without validation instead of
+/// hanging. `progress` is called with `(checked, total)` before each assignment
+/// so the caller can show how far along the validation is.
 pub fn query_errors<F: FnMut(usize, usize) + Send + 'static>(
     flake_path: Option<&str>,
     assignments: Vec<(String, String)>,
@@ -479,24 +539,30 @@ pub fn query_errors<F: FnMut(usize, usize) + Send + 'static>(
     let config = json!({ "nixpkgs": { "expr": nixpkgs.clone() }, "options": {} });
     let key = format!("pkgs:{}:{}", flake_path.unwrap_or("<nixpkgs>"), nixpkgs);
     let run = VALIDATE_URI_COUNTER.fetch_add(1, Ordering::SeqCst);
-    with_session(key, config, move |session| -> Result<Vec<String>, String> {
-        let mut progress = progress;
-        let mut errors = Vec::new();
-        for (index, (path, literal)) in assignments.iter().enumerate() {
-            progress(index, total);
-            let uri = format!("file:///tmp/nix-settings-gui/validate-{run}-{index}.nix");
-            let text = format!("let pkgs = {nixpkgs}; in\n{{\n  {path} = {literal};\n}}\n");
-            session.notify(&did_open(&uri, &text))?;
-            errors.extend(
-                session
-                    .diagnostics(&uri)?
-                    .into_iter()
-                    .map(|message| format!("{path}: {message}")),
-            );
-        }
-        progress(total, total);
-        Ok(errors)
-    })
+    with_session(
+        validation_client(),
+        Duration::from_secs(30),
+        key,
+        config,
+        move |session| -> Result<Vec<String>, String> {
+            let mut progress = progress;
+            let mut errors = Vec::new();
+            for (index, (path, literal)) in assignments.iter().enumerate() {
+                progress(index, total);
+                let uri = format!("file:///tmp/nix-settings-gui/validate-{run}-{index}.nix");
+                let text = format!("let pkgs = {nixpkgs}; in\n{{\n  {path} = {literal};\n}}\n");
+                session.notify(&did_open(&uri, &text))?;
+                errors.extend(
+                    session
+                        .diagnostics(&uri)?
+                        .into_iter()
+                        .map(|message| format!("{path}: {message}")),
+                );
+            }
+            progress(total, total);
+            Ok(errors)
+        },
+    )
 }
 
 fn completion_labels(result: &Value) -> Vec<String> {
@@ -548,9 +614,13 @@ pub fn complete_packages(
     let config = json!({ "nixpkgs": { "expr": nixpkgs.clone() }, "options": {} });
     let key = format!("pkgs:{}:{}", flake_path.unwrap_or("<nixpkgs>"), nixpkgs);
     let prefix = prefix.to_string();
-    with_session(key, config, move |session| {
-        session.complete_packages(&prefix, seq)
-    })
+    with_session(
+        client(),
+        Duration::from_secs(5),
+        key,
+        config,
+        move |session| session.complete_packages(&prefix, seq),
+    )
 }
 
 /// Query one option's type and description.

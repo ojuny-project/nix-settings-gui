@@ -186,8 +186,7 @@ mod tests {
 
     #[test]
     fn migrates_old_reload_switches() {
-        let config: AppConfig =
-            serde_json::from_str(r#"{"reload_dms_on_rebuild":true}"#).unwrap();
+        let config: AppConfig = serde_json::from_str(r#"{"reload_dms_on_rebuild":true}"#).unwrap();
         let mut loaded = config;
         if loaded.environment_reload_command.is_none() {
             let mut commands = Vec::new();

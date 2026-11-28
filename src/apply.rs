@@ -33,7 +33,10 @@ pub fn substitute(template: &str, value: &str) -> String {
 /// `"dark"` becomes `dark` and a number stays a number.
 pub fn plain_value(nix: &str) -> String {
     let text = nix.trim();
-    if let Some(inner) = text.strip_prefix("''").and_then(|value| value.strip_suffix("''")) {
+    if let Some(inner) = text
+        .strip_prefix("''")
+        .and_then(|value| value.strip_suffix("''"))
+    {
         return inner.trim_matches('\n').to_string();
     }
     if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {

@@ -396,8 +396,7 @@ fn enrollment_marker_path() -> PathBuf {
                 .unwrap_or_default();
             home.join(".config")
         });
-    base.join("nix-settings-gui")
-        .join("secureboot-enrolled")
+    base.join("nix-settings-gui").join("secureboot-enrolled")
 }
 
 /// The GUID recorded after a successful enrollment, so the flow can tell a

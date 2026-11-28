@@ -114,7 +114,11 @@ fn serialize_row(row: &MountRow) -> String {
     for extra in &row.extras {
         fields.push(format!("{} = {};", attr_key(&extra.name), extra.value));
     }
-    format!("{} = {{ {} }};", attr_key(&row.mountpoint), fields.join(" "))
+    format!(
+        "{} = {{ {} }};",
+        attr_key(&row.mountpoint),
+        fields.join(" ")
+    )
 }
 
 #[cfg(test)]
@@ -175,7 +179,9 @@ mod tests {
 
     #[test]
     fn identifies_tmpfs_and_bind_rows() {
-        let tmpfs = scan_file_systems(r#"{ "/mnt/ram" = { fsType = "tmpfs"; options = [ "size=1G" ]; }; }"#);
+        let tmpfs = scan_file_systems(
+            r#"{ "/mnt/ram" = { fsType = "tmpfs"; options = [ "size=1G" ]; }; }"#,
+        );
         assert_eq!(tmpfs[0].identity(), Identity::Tmpfs);
         let bind = scan_file_systems(
             r#"{ "/mnt/src" = { device = "/srv/src"; fsType = "none"; options = [ "bind" ]; }; }"#,
