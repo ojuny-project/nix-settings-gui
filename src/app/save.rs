@@ -393,60 +393,43 @@ pub(super) fn run_rebuild(app: &Rc<App>) {
         app.status.set_text("No rebuild command configured");
         return;
     };
-    let reload = config.environment_reload_command.clone();
+    let reload = config
+        .environment_reload_command
+        .clone()
+        .unwrap_or_default();
+    let show_splash = config.show_splash_on_reload;
+    let splash_start = config.splash_start_command.clone().unwrap_or_default();
+    let splash_end = config.splash_end_command.clone().unwrap_or_default();
     drop(config);
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let marker = runtime.join("ojuny-rebuilding");
-    let _ = std::fs::write(&marker, "");
     let status = std::env::temp_dir().join(format!("nsg-rebuild-{}.status", std::process::id()));
     let _ = std::fs::remove_file(&status);
-    let wrapped = format!(
-        "{command}; printf \"%s\" \"$?\" > \"{}\"; read",
-        status.display()
-    );
-    match spawn_in_terminal(app, &wrapped) {
-        Ok(()) => {
-            app.status.set_text("Rebuild started in terminal");
-            let reload = reload
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_default();
-            arm_reload_watcher(status, reload, marker);
-        }
-        Err(error) => {
-            let _ = std::fs::remove_file(&marker);
-            app.status
-                .set_text(&format!("Cannot start rebuild: {error}"))
-        }
+    let mut on_success = String::new();
+    if show_splash && !splash_start.trim().is_empty() {
+        on_success.push_str(&format!("{splash_start}; "));
     }
-}
-
-/// Wait for the rebuild command to write its exit status, then run the
-/// configured environment reload in this user session.
-fn arm_reload_watcher(status: PathBuf, reload: String, marker: PathBuf) {
-    std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-        while std::time::Instant::now() < deadline {
-            if let Ok(text) = std::fs::read_to_string(&status) {
-                let code = text.trim().to_string();
-                let _ = std::fs::remove_file(&status);
-                if code == "0" && !reload.is_empty() {
-                    let command = format!(
-                        "if command -v ojuny-login-splash >/dev/null 2>&1; then ojuny-login-splash --seconds 10 >/dev/null 2>&1 & fi; {reload}"
-                    );
-                    let _ = std::process::Command::new("sh")
-                        .arg("-c")
-                        .arg(command)
-                        .status();
-                }
-                let _ = std::fs::remove_file(&marker);
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-        let _ = std::fs::remove_file(&marker);
-    });
+    if !reload.trim().is_empty() {
+        on_success.push_str(&format!("{reload}; "));
+    }
+    if show_splash && !splash_end.trim().is_empty() {
+        on_success.push_str(&format!("{splash_end}; "));
+    }
+    let wrapped = if on_success.is_empty() {
+        format!(
+            "status=0; {command} || status=$?; printf \"%s\" \"$status\" > \"{}\"; read; exit \"$status\"",
+            status.display()
+        )
+    } else {
+        format!(
+            "status=0; {command} || status=$?; if [ \"$status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$status\" > \"{}\"; read; exit \"$status\"",
+            status.display()
+        )
+    };
+    match spawn_in_terminal(app, &wrapped) {
+        Ok(()) => app.status.set_text("Rebuild started in terminal"),
+        Err(error) => app
+            .status
+            .set_text(&format!("Cannot start rebuild: {error}")),
+    }
 }
 
 /// Spawn `command` in the configured terminal, or through a shell when no
@@ -489,7 +472,6 @@ pub(super) fn spawn_in_terminal(app: &Rc<App>, command: &str) -> Result<(), Stri
         }
     };
     process.current_dir(base);
-    process.env("OJUNY_REBUILD_HOLD", "0");
     process
         .spawn()
         .map(|_| ())
@@ -568,43 +550,6 @@ mod tests {
             changes_action(gtk::ResponseType::DeleteEvent),
             ChangesAction::Cancel
         );
-    }
-
-    #[test]
-    fn runs_the_reload_after_a_successful_status() {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let status =
-            std::env::temp_dir().join(format!("nsg-rebuild-status-{}-{stamp}", std::process::id()));
-        let marker =
-            std::env::temp_dir().join(format!("nsg-rebuild-reload-{}-{stamp}", std::process::id()));
-        let rebuild_marker =
-            std::env::temp_dir().join(format!("nsg-rebuild-marker-{}-{stamp}", std::process::id()));
-        let _ = std::fs::remove_file(&status);
-        let _ = std::fs::remove_file(&marker);
-        let _ = std::fs::remove_file(&rebuild_marker);
-        std::fs::write(&status, "0").unwrap();
-        std::fs::write(&rebuild_marker, "").unwrap();
-        arm_reload_watcher(
-            status.clone(),
-            format!("printf reload > \"{}\"", marker.display()),
-            rebuild_marker.clone(),
-        );
-        for _ in 0..50 {
-            if marker.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        assert!(marker.exists(), "the reload did not run");
-        assert!(!status.exists(), "the status file was not removed");
-        assert!(
-            !rebuild_marker.exists(),
-            "the rebuild marker was not removed"
-        );
-        let _ = std::fs::remove_file(&marker);
     }
 
     #[test]

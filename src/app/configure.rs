@@ -17,6 +17,9 @@ pub(super) struct ConfigureForm {
     terminal_entry: gtk::Entry,
     rebuild_entry: gtk::Entry,
     reload_entry: gtk::Entry,
+    splash_switch: gtk::Switch,
+    splash_start_entry: gtk::Entry,
+    splash_end_entry: gtk::Entry,
     style_picker: gtk::DropDown,
 }
 
@@ -56,6 +59,15 @@ impl ConfigureForm {
         reload_entry.set_placeholder_text(Some(
             "Optional command run after a successful rebuild, for example dms kill && mmsg dispatch spawn_shell,dms run --session",
         ));
+        let splash_switch = gtk::Switch::new();
+        splash_switch.set_active(config.show_splash_on_reload);
+        splash_switch.set_halign(gtk::Align::Start);
+        let splash_start_entry = gtk::Entry::new();
+        splash_start_entry.set_text(config.splash_start_command.as_deref().unwrap_or(""));
+        splash_start_entry.set_hexpand(true);
+        let splash_end_entry = gtk::Entry::new();
+        splash_end_entry.set_text(config.splash_end_command.as_deref().unwrap_or(""));
+        splash_end_entry.set_hexpand(true);
 
         grid.attach(&gtk::Label::new(Some("Flake path")), 0, 0, 1, 1);
         grid.attach(&flake_row, 1, 0, 1, 1);
@@ -87,6 +99,20 @@ impl ConfigureForm {
         grid.attach(&gtk::Label::new(Some("GUI style")), 0, 4, 1, 1);
         grid.attach(&style_box, 1, 4, 1, 1);
 
+        let advanced = gtk::Label::builder()
+            .label("Advanced rebuild defaults")
+            .xalign(0.0)
+            .margin_top(6)
+            .css_classes(["group-header"])
+            .build();
+        grid.attach(&advanced, 0, 5, 2, 1);
+        grid.attach(&gtk::Label::new(Some("Show splash on rebuild")), 0, 6, 1, 1);
+        grid.attach(&splash_switch, 1, 6, 1, 1);
+        grid.attach(&gtk::Label::new(Some("Splash start command")), 0, 7, 1, 1);
+        grid.attach(&splash_start_entry, 1, 7, 1, 1);
+        grid.attach(&gtk::Label::new(Some("Splash stop command")), 0, 8, 1, 1);
+        grid.attach(&splash_end_entry, 1, 8, 1, 1);
+
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&grid);
         Self {
@@ -95,6 +121,9 @@ impl ConfigureForm {
             terminal_entry,
             rebuild_entry,
             reload_entry,
+            splash_switch,
+            splash_start_entry,
+            splash_end_entry,
             style_picker,
         }
     }
@@ -110,6 +139,9 @@ impl ConfigureForm {
             config.terminal_command = non_empty(self.terminal_entry.text().to_string());
             config.rebuild_command = non_empty(self.rebuild_entry.text().to_string());
             config.environment_reload_command = non_empty(self.reload_entry.text().to_string());
+            config.show_splash_on_reload = self.splash_switch.is_active();
+            config.splash_start_command = non_empty(self.splash_start_entry.text().to_string());
+            config.splash_end_command = non_empty(self.splash_end_entry.text().to_string());
             config.view_mode = style_mode(self.style_picker.selected());
             if !flake.trim().is_empty() {
                 config.remember(flake.trim());

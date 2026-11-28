@@ -52,6 +52,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub environment_reload_command: Option<String>,
     #[serde(default)]
+    pub show_splash_on_reload: bool,
+    #[serde(default = "default_splash_start_command")]
+    pub splash_start_command: Option<String>,
+    #[serde(default = "default_splash_end_command")]
+    pub splash_end_command: Option<String>,
+    #[serde(default)]
     pub recent_flake_paths: Vec<String>,
     #[serde(default = "default_true")]
     pub live_apply: bool,
@@ -75,6 +81,14 @@ fn default_rebuild_command() -> Option<String> {
     Some("ojuny rebuild".to_string())
 }
 
+fn default_splash_start_command() -> Option<String> {
+    Some("ojuny-login-splash-start".to_string())
+}
+
+fn default_splash_end_command() -> Option<String> {
+    Some("ojuny-login-splash-stop".to_string())
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -82,6 +96,9 @@ impl Default for AppConfig {
             terminal_command: None,
             rebuild_command: Some("ojuny rebuild".to_string()),
             environment_reload_command: None,
+            show_splash_on_reload: false,
+            splash_start_command: default_splash_start_command(),
+            splash_end_command: default_splash_end_command(),
             recent_flake_paths: Vec::new(),
             live_apply: true,
             reload_mango_on_rebuild: false,
@@ -101,11 +118,46 @@ impl AppConfig {
         base.join("nix-settings-gui").join("config.json")
     }
 
+    fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn merge_json(base: &mut serde_json::Value, overlay: serde_json::Value) {
+        match (base, overlay) {
+            (serde_json::Value::Object(base), serde_json::Value::Object(overlay)) => {
+                for (key, value) in overlay {
+                    Self::merge_json(base.entry(key).or_insert(serde_json::Value::Null), value);
+                }
+            }
+            (base, overlay) => *base = overlay,
+        }
+    }
+
     pub fn load() -> Self {
-        let mut config: Self = std::fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let mut value = Self::read_json(std::path::Path::new(
+            "/etc/nix-settings-gui/integration.json",
+        ))
+        .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(user) = Self::read_json(&Self::path()) {
+            Self::merge_json(&mut value, user);
+        }
+        let mut config: Self = serde_json::from_value(value).unwrap_or_default();
+        config.terminal_command = config
+            .terminal_command
+            .filter(|value| !value.trim().is_empty());
+        config.rebuild_command = config
+            .rebuild_command
+            .filter(|value| !value.trim().is_empty());
+        config.environment_reload_command = config
+            .environment_reload_command
+            .filter(|value| !value.trim().is_empty());
+        config.splash_start_command = config
+            .splash_start_command
+            .filter(|value| !value.trim().is_empty());
+        config.splash_end_command = config
+            .splash_end_command
+            .filter(|value| !value.trim().is_empty());
         if config.flake_path.is_none() {
             config.flake_path = system_flake_path();
         }
