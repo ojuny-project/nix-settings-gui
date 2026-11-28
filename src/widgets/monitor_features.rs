@@ -675,6 +675,18 @@ pub(crate) fn find(path: &str) -> Option<&'static Feature> {
     FEATURES.iter().find(|feature| feature.path == path)
 }
 
+/// Whether a monitor feature or group matches a lower-case search query.
+pub(crate) fn matches_query(query: &str) -> bool {
+    let matches = |value: &str| {
+        let value = value.to_lowercase();
+        value.contains(query) || value.replace("rotation", "rotate").contains(query)
+    };
+    GROUPS.iter().any(|group| matches(group.label))
+        || FEATURES
+            .iter()
+            .any(|feature| matches(feature.path) || matches(feature.label))
+}
+
 pub(crate) fn group(key: &str) -> Option<&'static FeatureGroup> {
     GROUPS.iter().find(|group| group.key == key)
 }

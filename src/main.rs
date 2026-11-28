@@ -38,6 +38,9 @@ mod templates;
 mod timing;
 #[allow(dead_code)]
 mod value;
+
+#[cfg(test)]
+pub(crate) static TEST_PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod widgets;
 
 fn main() -> glib::ExitCode {

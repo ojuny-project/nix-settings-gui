@@ -337,7 +337,7 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
             }
         }
         Msg::GitPulled(Ok(true)) => commit_message_dialog(app, tx),
-        Msg::GitPulled(Ok(false)) => app.status.set_text("Git: already up to date"),
+        Msg::GitPulled(Ok(false)) => app.status.set_text(""),
         Msg::GitPulled(Err(e)) => {
             app.status.set_text("Git sync failed");
             show_error(&app.window, &e);

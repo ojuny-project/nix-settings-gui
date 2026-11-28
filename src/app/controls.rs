@@ -555,6 +555,11 @@ pub(super) fn record_matches_query(record: &Record, query: &str) -> bool {
     {
         return true;
     }
+    if record.spec.widget == Some(WidgetKind::Monitors)
+        && crate::widgets::monitor_features::matches_query(query)
+    {
+        return true;
+    }
     if record.spec.widget == Some(WidgetKind::Keybinds) {
         return record.value.to_lowercase().contains(query);
     }
@@ -779,6 +784,16 @@ mod tests {
         assert!(record_matches_query(&record, "selection screenshot"));
         assert!(record_matches_query(&record, "binds"));
         assert!(!record_matches_query(&record, "unrelated"));
+    }
+
+    #[test]
+    fn monitor_records_match_their_output_features() {
+        assert!(crate::widgets::monitor_features::matches_query("rotate"));
+        let mut record = Record::default();
+        record.spec.widget = Some(WidgetKind::Monitors);
+        assert!(record_matches_query(&record, "rotate"));
+        assert!(record_matches_query(&record, "brightness"));
+        assert!(!record_matches_query(&record, "unrelated-feature"));
     }
 
     #[test]

@@ -172,8 +172,6 @@ mod tests {
         assert!(monitors[1].modes.is_empty());
     }
 
-    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn shell_path() -> Option<std::path::PathBuf> {
         let path = std::env::var_os("PATH")?;
         for dir in std::env::split_paths(&path) {
@@ -198,7 +196,7 @@ mod tests {
 
     #[test]
     fn detect_falls_back_when_json_rejected() {
-        let _guard = PATH_LOCK.lock().unwrap();
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
         let Some(shell) = shell_path() else {
             return;
         };
@@ -219,7 +217,7 @@ mod tests {
 
     #[test]
     fn detect_reports_unavailable_when_binary_missing() {
-        let _guard = PATH_LOCK.lock().unwrap();
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("nsg-empty-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let monitors = with_path(&dir, detect);

@@ -115,7 +115,7 @@ impl AppConfig {
                 commands.push("mmsg dispatch reload_config");
             }
             if config.reload_dms_on_rebuild {
-                commands.push("dms kill && mmsg dispatch spawn_shell,dms run");
+                commands.push("dms kill && mmsg dispatch spawn_shell,dms run --session");
             }
             if !commands.is_empty() {
                 config.environment_reload_command = Some(commands.join(" && "));
@@ -195,7 +195,7 @@ mod tests {
                 commands.push("mmsg dispatch reload_config");
             }
             if loaded.reload_dms_on_rebuild {
-                commands.push("dms kill && mmsg dispatch spawn_shell,dms run");
+                commands.push("dms kill && mmsg dispatch spawn_shell,dms run --session");
             }
             if !commands.is_empty() {
                 loaded.environment_reload_command = Some(commands.join(" && "));
@@ -203,7 +203,7 @@ mod tests {
         }
         assert_eq!(
             loaded.environment_reload_command.as_deref(),
-            Some("dms kill && mmsg dispatch spawn_shell,dms run")
+            Some("dms kill && mmsg dispatch spawn_shell,dms run --session")
         );
     }
 

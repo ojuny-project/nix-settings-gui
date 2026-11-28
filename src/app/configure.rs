@@ -54,7 +54,7 @@ impl ConfigureForm {
         reload_entry.set_text(config.environment_reload_command.as_deref().unwrap_or(""));
         reload_entry.set_hexpand(true);
         reload_entry.set_placeholder_text(Some(
-            "Optional command run after a successful rebuild, for example dms kill && mmsg dispatch spawn_shell,dms run",
+            "Optional command run after a successful rebuild, for example dms kill && mmsg dispatch spawn_shell,dms run --session",
         ));
 
         grid.attach(&gtk::Label::new(Some("Flake path")), 0, 0, 1, 1);

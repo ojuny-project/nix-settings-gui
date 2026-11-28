@@ -20,15 +20,6 @@ fn current_branch(dir: &str) -> Result<String, String> {
     Ok(branch.to_string())
 }
 
-/// Pull the checked-out branch from its configured upstream.
-fn pull_args(ff_only: bool) -> Vec<&'static str> {
-    let mut args = vec!["pull", "--no-edit"];
-    if ff_only {
-        args.push("--ff-only");
-    }
-    args
-}
-
 fn upstream_ref(dir: &str) -> Result<String, String> {
     let upstream = run_git(
         dir,
@@ -41,9 +32,44 @@ fn upstream_ref(dir: &str) -> Result<String, String> {
     Ok(upstream.to_string())
 }
 
-fn pull_branch(dir: &str, ff_only: bool) -> Result<(), String> {
-    current_branch(dir)?;
-    run_git(dir, &pull_args(ff_only)).map(|_| ())
+fn first_config_value(dir: &str, key: &str) -> Result<String, String> {
+    let values = run_git(dir, &["config", "--get-all", key])?;
+    values
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("{key} is not configured"))
+}
+
+/// Fetch the checked-out branch's configured upstream and apply that one commit.
+fn sync_branch(dir: &str) -> Result<(), String> {
+    let branch = current_branch(dir)?;
+    let remote = first_config_value(dir, &format!("branch.{branch}.remote"))?;
+    let merge = first_config_value(dir, &format!("branch.{branch}.merge"))?;
+    run_git(dir, &["fetch", "--no-tags", &remote, &merge])?;
+    let target = run_git(dir, &["rev-parse", "FETCH_HEAD"])?;
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("git fetch did not produce a target commit".to_string());
+    }
+    let head = run_git(dir, &["rev-parse", "HEAD"])?;
+    if head.trim() == target {
+        return Ok(());
+    }
+    if run_git(dir, &["merge-base", "--is-ancestor", "HEAD", target]).is_ok() {
+        return run_git(dir, &["merge", "--ff-only", target]).map(|_| ());
+    }
+    if run_git(dir, &["merge-base", "--is-ancestor", target, "HEAD"]).is_ok() {
+        return Ok(());
+    }
+    match run_git(dir, &["merge", "--no-edit", target]) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let _ = run_git(dir, &["merge", "--abort"]);
+            Err(error)
+        }
+    }
 }
 
 /// Pull the flake directory, then report whether the tree is dirty or has
@@ -56,7 +82,7 @@ pub(super) fn start_git_sync(app: &Rc<App>, tx: &Tx) {
     }
     app.status.set_text("Git: pulling...");
     spawn(tx, move |tx| {
-        let result = pull_branch(&dir, false).and_then(|_| {
+        let result = sync_branch(&dir).and_then(|_| {
             let status = run_git(&dir, &["status", "--porcelain"])?;
             Ok(!status.trim().is_empty())
         });
@@ -67,101 +93,7 @@ pub(super) fn start_git_sync(app: &Rc<App>, tx: &Tx) {
 /// Pull the flake directory without merging. Used by the automatic sync on
 /// open, where a failed pull is reported and the scan continues.
 pub(super) fn pull(dir: &str) -> Result<(), String> {
-    let _ = run_git(dir, &["fetch"]);
-    pull_branch(dir, true).map_err(|error| pull_error(dir, error))
-}
-
-fn pull_error(dir: &str, error: String) -> String {
-    if error.contains("Your local changes") || error.contains("would be overwritten") {
-        let upstream = upstream_ref(dir).unwrap_or_else(|_| "the upstream".to_string());
-        let counts = ahead_behind(dir, &upstream).unwrap_or_default();
-        return format!(
-            "{dir}: local changes block the pull of {upstream} (ahead/behind {}); commit or stash these files, then reopen: {}",
-            counts.trim(),
-            blocking_paths(dir)
-        );
-    }
-    fast_forward_error(dir, error)
-}
-
-fn ahead_behind(dir: &str, upstream: &str) -> Result<String, String> {
-    let range = format!("HEAD...{upstream}");
-    run_git(
-        dir,
-        &["rev-list", "--left-right", "--count", range.as_str()],
-    )
-}
-
-fn merge_refs(dir: &str) -> String {
-    let branch = current_branch(dir).unwrap_or_default();
-    let key = format!("branch.{branch}.merge");
-    let refs = run_git(dir, &["config", "--get-all", &key]).unwrap_or_default();
-    let listed: Vec<&str> = refs
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    if listed.is_empty() {
-        "none".to_string()
-    } else {
-        listed.join(", ")
-    }
-}
-
-fn blocking_paths(dir: &str) -> String {
-    let paths = run_git(dir, &["diff", "--name-only"]).unwrap_or_default();
-    let listed: Vec<&str> = paths
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    if listed.is_empty() {
-        "unknown".to_string()
-    } else {
-        listed.join(", ")
-    }
-}
-
-/// A fast-forward refusal is a divergence the user must resolve. Report the
-/// repository path, the checked-out branch's remote and the ahead/behind
-/// counts so a lookalike branch cannot masquerade as a synced one.
-fn fast_forward_error(dir: &str, error: String) -> String {
-    if error.contains("fast-forward") {
-        let upstream = match upstream_ref(dir) {
-            Ok(upstream) => upstream,
-            Err(_) => return format!("{dir}: git pull refused: {error}"),
-        };
-        let counts = ahead_behind(dir, &upstream).unwrap_or_default();
-        let merge = merge_refs(dir);
-        match classify(counts.trim()) {
-            Ok(RemoteState::Current) => {
-                format!("{dir}: git pull refused by {upstream}: {error} (merge refs: {merge})")
-            }
-            Ok(RemoteState::Behind) => format!(
-                "{} (merge refs: {merge})",
-                behind_message(dir, &upstream, counts.trim())
-            ),
-            Ok(RemoteState::Diverged) => format!(
-                "{} (merge refs: {merge})",
-                divergence_message(dir, &upstream, counts.trim())
-            ),
-            Err(_) => {
-                format!("{dir}: git pull refused by {upstream}: {error} (merge refs: {merge})")
-            }
-        }
-    } else {
-        format!("{dir}: {error}")
-    }
-}
-
-fn behind_message(dir: &str, upstream: &str, counts: &str) -> String {
-    format!(
-        "{dir}: the local branch is behind {upstream} (ahead/behind {counts}); pull it, then reopen"
-    )
-}
-
-fn divergence_message(dir: &str, upstream: &str, counts: &str) -> String {
-    format!(
-        "{dir}: the local branch has diverged from {upstream} (ahead/behind {counts}); merge it or push it, then reopen"
-    )
+    sync_branch(dir)
 }
 
 /// Whether the local branch can accept a new commit and push.
@@ -375,71 +307,78 @@ mod tests {
         assert_eq!(classify("1\t2").unwrap(), RemoteState::Diverged);
     }
 
-    fn env_value(command: &std::process::Command, key: &str) -> Option<String> {
-        command
-            .get_envs()
-            .find(|(name, _)| name.to_string_lossy() == key)
-            .and_then(|(_, value)| value)
-            .map(|value| value.to_string_lossy().into_owned())
-    }
-
     #[test]
-    fn pull_uses_the_configured_upstream() {
-        assert_eq!(pull_args(false), vec!["pull", "--no-edit"]);
-        assert_eq!(pull_args(true), vec!["pull", "--no-edit", "--ff-only"]);
-    }
+    fn sync_applies_the_configured_upstream() {
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .map(|output| !output.status.success())
+            .unwrap_or(true)
+        {
+            eprintln!("skipping git sync test: git is unavailable");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "nsg-git-sync-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let origin = root.join("origin.git");
+        let seed = root.join("seed");
+        let work = root.join("work");
+        assert!(std::fs::create_dir_all(&root).is_ok());
+        assert!(git_in(&root, &["init", "--bare", "origin.git"]));
+        assert!(git_in(&root, &["init", "seed"]));
+        assert!(git_in(&seed, &["checkout", "-B", "main"]));
+        assert!(git_in(
+            &seed,
+            &["remote", "add", "origin", origin.to_str().unwrap()]
+        ));
+        assert!(commit_file(&seed, "file.txt", "one"));
+        assert!(git_in(&seed, &["push", "-u", "origin", "main"]));
+        assert!(git_in(&origin, &["symbolic-ref", "HEAD", "refs/heads/main"]));
+        assert!(git_in(&root, &["clone", "origin.git", "work"]));
+        assert!(git_in(&work, &["config", "user.name", "test"]));
+        assert!(git_in(&work, &["config", "user.email", "test@example.invalid"]));
+        assert!(git_in(
+            &work,
+            &["config", "--add", "branch.main.merge", "refs/heads/main"]
+        ));
 
-    #[test]
-    fn pull_is_non_interactive() {
-        let sync = git_command("/tmp", &pull_args(false));
-        assert_eq!(
-            sync.get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>(),
-            vec!["pull", "--no-edit"]
-        );
-        assert_eq!(
-            env_value(&sync, "GIT_TERMINAL_PROMPT").as_deref(),
-            Some("0")
-        );
-        assert_eq!(env_value(&sync, "GIT_EDITOR").as_deref(), Some("true"));
+        assert!(commit_file(&seed, "remote.txt", "remote"));
+        assert!(git_in(&seed, &["push", "origin", "main"]));
+        assert!(sync_branch(work.to_str().unwrap()).is_ok());
+        assert!(work.join("remote.txt").exists());
 
-        let open = git_command("/tmp", &pull_args(true));
-        assert_eq!(
-            open.get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>(),
-            vec!["pull", "--no-edit", "--ff-only"]
-        );
-        assert_eq!(env_value(&open, "GIT_EDITOR").as_deref(), Some("true"));
-    }
+        assert!(commit_file(&work, "local.txt", "local"));
+        assert!(commit_file(&seed, "remote2.txt", "remote2"));
+        assert!(git_in(&seed, &["push", "origin", "main"]));
+        assert!(sync_branch(work.to_str().unwrap()).is_ok());
+        assert!(work.join("remote2.txt").exists());
+        assert!(work.join("local.txt").exists());
 
-    #[test]
-    fn fast_forward_refusal_names_the_real_state() {
-        let behind = behind_message("/repo", "origin/main", "0\t2");
-        assert!(behind.contains("/repo"));
-        assert!(behind.contains("origin/main"));
-        assert!(behind.contains("0\t2"));
-        assert!(behind.contains("behind"));
-        assert!(!behind.contains("diverged"));
-
-        let diverged = divergence_message("/repo", "origin/main", "1\t2");
-        assert!(diverged.contains("1\t2"));
-        assert!(diverged.contains("diverged"));
-
+        std::fs::write(work.join("file.txt"), "dirty").unwrap();
+        assert!(commit_file(&seed, "remote3.txt", "remote3"));
+        assert!(git_in(&seed, &["push", "origin", "main"]));
+        assert!(sync_branch(work.to_str().unwrap()).is_ok());
         assert_eq!(
-            classify("0\t0").unwrap(),
-            RemoteState::Current,
-            "a zero ahead/behind count is not a divergence"
+            std::fs::read_to_string(work.join("file.txt")).unwrap(),
+            "dirty"
         );
-        assert_eq!(
-            fast_forward_error("/repo", "git pull: no such remote".to_string()),
-            "/repo: git pull: no such remote"
-        );
+
+        assert!(commit_file(&work, "conflict.txt", "local"));
+        assert!(commit_file(&seed, "conflict.txt", "remote"));
+        assert!(git_in(&seed, &["push", "origin", "main"]));
+        assert!(sync_branch(work.to_str().unwrap()).is_err());
+        assert!(!work.join(".git/MERGE_HEAD").exists());
     }
 
     fn git_in(dir: &Path, args: &[&str]) -> bool {
-        std::process::Command::new("git")
+        let output = std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -447,84 +386,28 @@ mod tests {
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "test")
             .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
+            .output();
+        match output {
+            Ok(output) => {
+                if !output.status.success() {
+                    eprintln!(
+                        "git {:?} failed: {}",
+                        args,
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
+                output.status.success()
+            }
+            Err(error) => {
+                eprintln!("git {:?} could not run: {error}", args);
+                false
+            }
+        }
     }
 
     fn commit_file(dir: &Path, name: &str, text: &str) -> bool {
         std::fs::write(dir.join(name), text).is_ok()
             && git_in(dir, &["add", name])
             && git_in(dir, &["commit", "-m", text])
-    }
-
-    /// A synced, ahead-only, behind-only and diverged repository must never be
-    /// reported as diverged just because `git pull --ff-only` refused.
-    #[test]
-    fn only_a_real_divergence_reports_diverged() {
-        if std::process::Command::new("git")
-            .arg("--version")
-            .output()
-            .map(|output| !output.status.success())
-            .unwrap_or(true)
-        {
-            eprintln!("skipping git divergence regression test: git is unavailable");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!(
-            "nsg-git-divergence-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let seed = root.join("seed");
-        assert!(std::fs::create_dir_all(&root).is_ok());
-        assert!(git_in(&root, &["init", "--bare", "origin.git"]));
-        assert!(git_in(&root, &["clone", "origin.git", "seed"]));
-        assert!(git_in(&seed, &["checkout", "-B", "main"]));
-        assert!(commit_file(&seed, "file.txt", "one"));
-        assert!(git_in(&seed, &["push", "-u", "origin", "main"]));
-
-        let clone = |name: &str| {
-            let path = root.join(name);
-            assert!(git_in(&root, &["clone", "origin.git", name]));
-            path
-        };
-        let synced = clone("synced");
-        let ahead = clone("ahead");
-        assert!(commit_file(&ahead, "local.txt", "ahead"));
-        let behind = clone("behind");
-        let diverged = clone("diverged");
-        assert!(commit_file(&diverged, "local.txt", "local"));
-        assert!(commit_file(&seed, "remote.txt", "remote"));
-        assert!(git_in(&seed, &["push", "origin", "main"]));
-        assert!(git_in(&behind, &["fetch"]));
-        assert!(git_in(&diverged, &["fetch"]));
-
-        for (name, dir) in [("synced", &synced), ("ahead", &ahead), ("behind", &behind)] {
-            let message = fast_forward_error(
-                &dir.display().to_string(),
-                "fatal: Not possible to fast-forward, aborting.".to_string(),
-            );
-            assert!(
-                !message.contains("diverged"),
-                "{name} must not be reported as diverged: {message}"
-            );
-        }
-        let message = fast_forward_error(
-            &diverged.display().to_string(),
-            "fatal: Not possible to fast-forward, aborting.".to_string(),
-        );
-        assert!(message.contains("diverged"), "{message}");
-
-        let no_upstream = root.join("no-upstream");
-        assert!(git_in(&root, &["init", "no-upstream"]));
-        let message = fast_forward_error(
-            &no_upstream.display().to_string(),
-            "fatal: Not possible to fast-forward, aborting.".to_string(),
-        );
-        assert!(!message.contains("diverged"), "{message}");
     }
 }

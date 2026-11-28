@@ -37,4 +37,7 @@ pub mod secureboot;
 pub mod templates;
 pub mod timing;
 pub mod value;
+
+#[cfg(test)]
+pub(crate) static TEST_PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub mod widgets;
