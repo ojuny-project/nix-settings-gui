@@ -1,8 +1,9 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -78,6 +79,26 @@ fn write_message(stdin: &mut ChildStdin, value: &Value) -> std::io::Result<()> {
     stdin.flush()
 }
 
+const MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn recv_message(
+    messages: &Receiver<Result<Value, String>>,
+    deadline: Instant,
+) -> Result<Value, String> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+
+    match messages.recv_timeout(remaining) {
+        Ok(Ok(msg)) => Ok(msg),
+        Ok(Err(error)) => Err(error),
+        Err(RecvTimeoutError::Timeout) => Err("nixd did not answer in time".to_string()),
+        Err(RecvTimeoutError::Disconnected) => Err("nixd exited".to_string()),
+    }
+}
+
+fn deadline() -> Instant {
+    Instant::now() + MESSAGE_TIMEOUT
+}
+
 fn read_message(reader: &mut BufReader<ChildStdout>) -> std::io::Result<Value> {
     let mut length: Option<usize> = None;
     loop {
@@ -122,8 +143,9 @@ fn set_death_signal(_child: &mut Command) {}
 
 fn handshake(
     stdin: &mut ChildStdin,
-    reader: &mut BufReader<ChildStdout>,
+    messages: &Receiver<Result<Value, String>>,
     config: &Value,
+    timeout: Duration,
 ) -> Result<(), String> {
     let init = json!({
         "jsonrpc": "2.0",
@@ -137,9 +159,10 @@ fn handshake(
         }
     });
     write_message(stdin, &init).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + timeout;
 
     loop {
-        let msg = read_message(reader).map_err(|e| e.to_string())?;
+        let msg = recv_message(messages, deadline)?;
         let method = msg.get("method").and_then(Value::as_str);
         let id = msg.get("id").cloned();
 
@@ -369,14 +392,14 @@ impl Drop for Session {
 pub struct Session {
     child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
-    reader: BufReader<ChildStdout>,
+    messages: Receiver<Result<Value, String>>,
     config: Value,
     nixpkgs: String,
     next_id: i64,
 }
 
 impl Session {
-    fn start_with_timeout(config: &Value, _timeout: Duration) -> Result<Self, String> {
+    fn start_with_timeout(config: &Value, timeout: Duration) -> Result<Self, String> {
         let nixpkgs = config
             .pointer("/nixpkgs/expr")
             .and_then(Value::as_str)
@@ -387,19 +410,53 @@ impl Session {
             .arg(config.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         set_death_signal(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to start nixd: {e}"))?;
+
+        if let Some(stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    eprintln!("nixd: {line}");
+                }
+            });
+        }
+
         let mut stdin = child.stdin.take().ok_or("nixd has no stdin")?;
-        let mut reader = BufReader::new(child.stdout.take().ok_or("nixd has no stdout")?);
-        handshake(&mut stdin, &mut reader, config)?;
+        let stdout = child.stdout.take().ok_or("nixd has no stdout")?;
+        let (tx, messages) = mpsc::channel();
+
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+
+            loop {
+                match read_message(&mut reader) {
+                    Ok(msg) => {
+                        if tx.send(Ok(msg)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(error.to_string()));
+                        break;
+                    }
+                }
+            }
+        });
+
+        if let Err(error) = handshake(&mut stdin, &messages, config, timeout) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+
         let child = Arc::new(Mutex::new(child));
         Ok(Self {
             child,
             stdin,
-            reader,
+            messages,
             config: config.clone(),
             nixpkgs,
             next_id: 2,
@@ -470,7 +527,7 @@ impl Session {
     fn request(&mut self, want: i64, value: &Value) -> Result<Value, String> {
         write_message(&mut self.stdin, value).map_err(|e| e.to_string())?;
         loop {
-            let msg = read_message(&mut self.reader).map_err(|e| e.to_string())?;
+            let msg = recv_message(&self.messages, deadline())?;
             if msg.get("method").and_then(Value::as_str).is_some() {
                 self.reply_to_request(&msg)?;
                 continue;
@@ -485,7 +542,7 @@ impl Session {
     /// messages. An empty list means the document is clean.
     fn diagnostics(&mut self, uri: &str) -> Result<Vec<String>, String> {
         loop {
-            let msg = read_message(&mut self.reader).map_err(|e| e.to_string())?;
+            let msg = recv_message(&self.messages, deadline())?;
             let method = msg.get("method").and_then(Value::as_str);
             if method == Some("textDocument/publishDiagnostics")
                 && msg

@@ -118,10 +118,14 @@ pub(super) fn save_all(app: &Rc<App>, tx: &Tx, rebuild: bool) {
             };
             let _ = report_tx.send_blocking(Msg::SaveProgress(fraction, label));
         };
-        if let Ok(errors) = crate::nixd::query_errors(flake.as_deref(), checks, report) {
-            if !errors.is_empty() {
+        match crate::nixd::query_errors(flake.as_deref(), checks, report) {
+            Ok(errors) if !errors.is_empty() => {
                 let _ = tx.send_blocking(Msg::Invalid(errors));
                 return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let _ = tx.send_blocking(Msg::ValidationSkipped(error));
             }
         }
         let _ = tx.send_blocking(Msg::SaveProgress(

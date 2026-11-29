@@ -345,6 +345,11 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
             app.status.set_text("Git pull failed");
             show_error(&app.window, &e);
         }
+        Msg::ValidationSkipped(error) => {
+            app.nixd_banner
+                .set_title(&format!("Validation skipped: {error}"));
+            app.nixd_banner.set_revealed(true);
+        }
         Msg::GitSaveChecked(Ok(true)) => {
             app.status.set_text("Git: commit changes");
             commit_message_dialog(app, tx);

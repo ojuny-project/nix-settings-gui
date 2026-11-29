@@ -52,6 +52,7 @@ pub(super) enum Msg {
         result: Result<Option<String>, String>,
     },
     Invalid(Vec<String>),
+    ValidationSkipped(String),
     GitPulled(Result<bool, String>),
     GitPulledOnOpen(Result<(), String>),
     GitSaveChecked(Result<bool, String>),
