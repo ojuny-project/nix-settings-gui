@@ -165,16 +165,47 @@ pub(super) fn scan_finished(app: &Rc<App>) {
 pub(super) fn set_busy(app: &Rc<App>, message: &str, fraction: f64) {
     set_saving(app, true);
     app.spinner.set_visible(true);
-    app.spinner.start();
     app.progress.set_visible(true);
     app.progress.set_fraction(fraction);
     app.status.set_text(message);
+
+    if message.contains("Validating") {
+        start_progress_pulse(app);
+    } else {
+        stop_progress_pulse(app);
+    }
+}
+
+/// Drive the bar while the validation step has no fraction to report, so a slow
+/// `nixd` answer still shows activity instead of a frozen bar.
+fn start_progress_pulse(app: &Rc<App>) {
+    if app.busy_timer.borrow().is_some() {
+        return;
+    }
+
+    let tick = app.clone();
+    let id = glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+        if !tick.saving.get() {
+            *tick.busy_timer.borrow_mut() = None;
+            return glib::ControlFlow::Break;
+        }
+
+        tick.progress.pulse();
+        glib::ControlFlow::Continue
+    });
+    *app.busy_timer.borrow_mut() = Some(id);
+}
+
+fn stop_progress_pulse(app: &Rc<App>) {
+    if let Some(id) = app.busy_timer.borrow_mut().take() {
+        id.remove();
+    }
 }
 
 /// Hide the busy indicators once a long-running task finishes.
 pub(super) fn clear_busy(app: &Rc<App>) {
     set_saving(app, false);
-    app.spinner.stop();
+    stop_progress_pulse(app);
     app.spinner.set_visible(false);
     app.progress.set_visible(false);
     app.progress.set_fraction(0.0);
@@ -220,18 +251,9 @@ pub(super) fn run_changes_prompt(app: &Rc<App>, on_save: Box<dyn Fn()>) {
         .margin_end(12)
         .build();
 
-    let spinner = gtk::Spinner::new();
+    let spinner = super::busy::ring(16, false);
     spinner.set_visible(false);
-    spinner.set_halign(gtk::Align::Center);
     spinner.set_margin_bottom(12);
-    {
-        let spinner = spinner.clone();
-        spinner.connect_map(move |spinner| spinner.start());
-    }
-    {
-        let spinner = spinner.clone();
-        spinner.connect_unmap(move |spinner| spinner.stop());
-    }
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
     content.append(&message);

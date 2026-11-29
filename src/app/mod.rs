@@ -12,6 +12,7 @@ use crate::cli;
 use crate::config::{AppConfig, ViewMode};
 
 mod apply;
+mod busy;
 mod configure;
 mod controls;
 mod dialogs;
@@ -207,13 +208,7 @@ fn build_ui(
     let nixd_banner = adw::Banner::new("");
     nixd_banner.set_revealed(false);
 
-    let field_spinner = gtk::Spinner::new();
-    field_spinner.set_halign(gtk::Align::Center);
-    field_spinner.set_valign(gtk::Align::Center);
-    field_spinner.set_hexpand(true);
-    field_spinner.set_vexpand(true);
-    field_spinner.set_visible(true);
-    field_spinner.add_css_class("busy-spinner");
+    let field_spinner = busy::ring(28, true);
 
     let field_scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
     field_scrim.set_halign(gtk::Align::Fill);
@@ -223,14 +218,6 @@ fn build_ui(
     field_scrim.set_visible(false);
     field_scrim.add_css_class("busy-scrim");
     field_scrim.append(&field_spinner);
-    {
-        let spinner = field_spinner.clone();
-        field_scrim.connect_map(move |_| spinner.start());
-    }
-    {
-        let spinner = field_spinner.clone();
-        field_scrim.connect_unmap(move |_| spinner.stop());
-    }
 
     let content_overlay = gtk::Overlay::new();
     content_overlay.set_child(Some(&stack));
@@ -318,11 +305,11 @@ fn build_ui(
         .css_classes(["dim-label"])
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
-    let spinner = gtk::Spinner::new();
+    let spinner = busy::ring(16, false);
     spinner.set_visible(false);
     spinner.set_tooltip_text(Some("Working..."));
 
-    let apply_spinner = gtk::Spinner::new();
+    let apply_spinner = busy::ring(14, false);
     apply_spinner.set_visible(false);
     apply_spinner.set_tooltip_text(Some("Applying the changed setting..."));
 
@@ -463,6 +450,7 @@ fn build_ui(
         progress,
         field_scrim,
         saving: Cell::new(false),
+        busy_timer: RefCell::new(None),
         scans_in_flight: Cell::new(0),
         scan_epoch: Cell::new(0),
         package_service: PackageService::new(),

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::glib;
+use gtk::prelude::*;
 
 use crate::apply::{plain_value, substitute, ApplyRequest};
 
@@ -68,7 +69,7 @@ fn tick(app: &Rc<App>) {
 /// Run one command on a worker thread and report its result back.
 fn run(app: &Rc<App>, request: ApplyRequest) {
     app.apply_state.running.set(true);
-    app.apply_spinner.start();
+    app.apply_spinner.set_visible(true);
     app.status
         .set_text(&format!("Applying {}...", request.path));
     let command = substitute(&request.command, &plain_value(&request.value));
@@ -107,7 +108,7 @@ fn run_command(command: &str, base: &str) -> Result<(), String> {
 /// Report a finished command and run the request that waited for it.
 pub(super) fn finished(app: &Rc<App>, path: &str, result: Result<(), String>) {
     app.apply_state.running.set(false);
-    app.apply_spinner.stop();
+    app.apply_spinner.set_visible(false);
     match result {
         Ok(()) => app.status.set_text(&format!("Applied {path}")),
         Err(error) => app.status.set_text(&format!("Apply failed: {error}")),
