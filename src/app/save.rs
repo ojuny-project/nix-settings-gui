@@ -411,16 +411,16 @@ pub(super) fn run_rebuild(app: &Rc<App>) {
         on_success.push_str(&format!("{reload}; "));
     }
     if show_splash && !splash_end.trim().is_empty() {
-        on_success.push_str(&format!("{splash_end}; "));
+        on_success.push_str(&format!("sleep 5; {splash_end}; "));
     }
     let wrapped = if on_success.is_empty() {
         format!(
-            "build_status=0; {command} || build_status=$?; printf \"%s\" \"$build_status\" > \"{}\"; read; exit \"$build_status\"",
+            "build_status=0; {command} || build_status=$?; printf \"%s\" \"$build_status\" > \"{}\"; printf 'Press Enter to exit... '; read; exit \"$build_status\"",
             status.display()
         )
     } else {
         format!(
-            "build_status=0; {command} || build_status=$?; if [ \"$build_status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$build_status\" > \"{}\"; read; exit \"$build_status\"",
+            "build_status=0; {command} || build_status=$?; if [ \"$build_status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$build_status\" > \"{}\"; printf 'Press Enter to exit... '; read; exit \"$build_status\"",
             status.display()
         )
     };
