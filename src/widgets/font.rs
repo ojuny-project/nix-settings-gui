@@ -91,14 +91,22 @@ fn preview(
         sample.append(&styled_label(family, 26, "Aa Bb Cc Dd Ee 0123456789"));
         sample.append(&styled_label(family, 16, "The quick brown fox  {}[]()"));
         root.append(&sample);
-    } else if let Some(preview) = preview {
-        root.append(&style_catalog::texture_widget(preview, 1, 72));
     } else {
-        root.append(&style_choice::placeholder(
-            "Preview is available after the package is installed",
-            1,
-            72,
-        ));
+        match style_choice::preview_source(installed, preview.is_some()) {
+            style_choice::PreviewSource::Baked => {
+                if let Some(preview) = preview {
+                    root.append(&style_catalog::texture_widget(preview, 1, 72));
+                }
+            }
+            style_choice::PreviewSource::Placeholder => {
+                root.append(&style_choice::placeholder(
+                    "Preview is available after the package is installed",
+                    1,
+                    72,
+                ));
+            }
+            style_choice::PreviewSource::Live => {}
+        }
     }
     if monospace {
         root.append(
@@ -112,6 +120,10 @@ fn preview(
     root.upcast()
 }
 
+pub(crate) fn font_offered(entry_monospace: bool, filter_monospace: bool) -> bool {
+    !filter_monospace || entry_monospace
+}
+
 pub(crate) fn build_font(
     value_text: &str,
     spec: &OptionSpec,
@@ -120,7 +132,7 @@ pub(crate) fn build_font(
     let installed = installed_families();
     let mut items = Vec::new();
     for entry in style_catalog::fonts() {
-        if spec.monospace && !entry.monospace {
+        if !font_offered(entry.monospace, spec.monospace) {
             continue;
         }
         let is_installed = installed.contains(entry.value);
@@ -164,4 +176,35 @@ pub(crate) fn build_font(
         items,
         "Search installed and available fonts",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // INVENTORY: style.2.1
+    fn monospace_true_drops_every_non_monospace_catalog_font() {
+        assert!(font_offered(true, true));
+        assert!(!font_offered(false, true));
+        assert!(font_offered(false, false));
+        assert!(font_offered(true, false));
+    }
+
+    #[test]
+    // INVENTORY: style.2.3
+    fn installed_entries_preview_live() {
+        assert_eq!(
+            style_choice::preview_source(true, false),
+            style_choice::PreviewSource::Live
+        );
+        assert_eq!(
+            style_choice::preview_source(false, true),
+            style_choice::PreviewSource::Baked
+        );
+        assert_eq!(
+            style_choice::preview_source(false, false),
+            style_choice::PreviewSource::Placeholder
+        );
+    }
 }

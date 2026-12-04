@@ -94,7 +94,16 @@ mod tests {
         LaunchArgs::parse(args.iter().map(|arg| arg.to_string()))
     }
 
+    fn parse_err(args: &[&str]) -> String {
+        match parse(args) {
+            Ok(_) => panic!("expected an error from {args:?}"),
+            Err(error) => error,
+        }
+    }
+
     #[test]
+    // INVENTORY: cli.1.1
+    // INVENTORY: cli.1.2
     fn parses_page_in_both_forms() {
         assert!(parse(&["--page", "System"]).unwrap().page.is_some());
         assert!(parse(&["--page=System"]).unwrap().page.is_some());
@@ -119,6 +128,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: cli.2.1
+    // INVENTORY: cli.2.2
     fn parses_view_in_both_forms() {
         assert_eq!(
             parse(&["--view", "categories"]).unwrap().view,
@@ -151,6 +162,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: cli.4.5
     fn help_wins_over_other_arguments() {
         let args = parse(&["--help", "--page", "["]).unwrap();
         assert!(args.help);
@@ -158,10 +170,131 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: cli.4.4
     fn help_documents_pages_and_single_instance() {
         assert!(HELP.contains("visible menu"));
         assert!(HELP.contains("Flake Inputs"));
         assert!(HELP.contains("--view"));
         assert!(HELP.contains("second launch raises"));
+    }
+
+    // INVENTORY: cli.1.3
+    #[test]
+    fn t_cli_1_3_an_invalid_regex_fails_with() {
+        let error = parse_err(&["--page", "["]);
+        assert!(error.starts_with("invalid --page regex:"), "{error}");
+    }
+
+    // INVENTORY: cli.1.4
+    #[test]
+    fn t_cli_1_4_page_without_a_value_fails() {
+        assert_eq!(parse_err(&["--page"]), "--page requires a pattern");
+    }
+
+    // INVENTORY: cli.2.3
+    #[test]
+    fn t_cli_2_3_view_category_is_accepted_as_an_alias() {
+        assert_eq!(
+            parse(&["--view=category"]).unwrap().view,
+            Some(ViewMode::Categories)
+        );
+        assert_eq!(
+            parse(&["--view", "category"]).unwrap().view,
+            Some(ViewMode::Categories)
+        );
+    }
+
+    // INVENTORY: cli.2.4
+    #[test]
+    fn t_cli_2_4_an_invalid_value_fails_with() {
+        assert_eq!(
+            parse_err(&["--view", "grid"]),
+            "invalid --view value: grid (expected list or categories)"
+        );
+    }
+
+    // INVENTORY: cli.2.5
+    #[test]
+    fn t_cli_2_5_view_without_a_value_fails() {
+        assert_eq!(parse_err(&["--view"]), "--view requires a mode");
+    }
+
+    // INVENTORY: cli.3.1
+    #[test]
+    fn t_cli_3_1_descriptors_file_records_the_descriptor_path() {
+        assert_eq!(
+            parse(&["--descriptors", "/tmp/d.json"])
+                .unwrap()
+                .descriptors
+                .as_deref(),
+            Some("/tmp/d.json")
+        );
+    }
+
+    // INVENTORY: cli.3.2
+    #[test]
+    fn t_cli_3_2_descriptors_file_records_the_descriptor_path() {
+        assert_eq!(
+            parse(&["--descriptors=/tmp/d.json"])
+                .unwrap()
+                .descriptors
+                .as_deref(),
+            Some("/tmp/d.json")
+        );
+    }
+
+    // INVENTORY: cli.3.3
+    #[test]
+    fn t_cli_3_3_descriptors_without_a_value_fails() {
+        assert_eq!(
+            parse_err(&["--descriptors"]),
+            "--descriptors requires a file"
+        );
+    }
+
+    // INVENTORY: cli.6.1
+    #[test]
+    fn t_cli_6_1_the_application_is_built_with_handles_command_line() {
+        let source = include_str!("main.rs");
+        assert!(
+            source.contains("HANDLES_COMMAND_LINE"),
+            "main.rs must build the application with HANDLES_COMMAND_LINE"
+        );
+    }
+
+    // INVENTORY: cli.1.10
+    #[test]
+    fn t_cli_1_10_the_pattern_is_applied_again_on_a() {
+        let first = parse(&["--page", "System"]).unwrap().page.unwrap();
+        let second = parse(&["--page", "System"]).unwrap().page.unwrap();
+        assert!(first.is_match("System"));
+        assert!(second.is_match("System"));
+        let handler = include_str!("app/mod.rs");
+        assert!(handler.contains("apply_page_pattern(&ui, &pattern)"));
+        assert!(handler.contains("connect_command_line"));
+    }
+
+    // INVENTORY: cli.2.6
+    #[test]
+    fn t_cli_2_6_the_flag_overrides_the_view_mode_config() {
+        let flag = parse(&["--view", "list"]).unwrap().view;
+        assert_eq!(
+            crate::config::effective_view_mode(flag, ViewMode::Categories),
+            ViewMode::List
+        );
+        assert_eq!(
+            crate::config::effective_view_mode(None, ViewMode::Categories),
+            ViewMode::Categories
+        );
+    }
+
+    // INVENTORY: cli.2.7
+    #[test]
+    fn t_cli_2_7_a_second_launch_applies_its_view_value() {
+        let args = parse(&["--view", "categories"]).unwrap();
+        assert_eq!(args.view, Some(ViewMode::Categories));
+        let handler = include_str!("app/mod.rs");
+        assert!(handler.contains("view::set_view_mode(&ui, mode)"));
+        assert!(handler.contains("if let Some(mode) = view"));
     }
 }

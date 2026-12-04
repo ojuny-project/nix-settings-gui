@@ -3,7 +3,7 @@ use super::context::{BuildContext, ChangeHook};
 use super::dispatch::build;
 use super::editor::Editor;
 use super::fields::field;
-use super::monitor_features::{self, DisabledSet, Feature, FeatureControl};
+use super::monitor_features::{self, feature_unchanged, DisabledSet, Feature, FeatureControl};
 use super::monitor_geometry::{
     monitor_orig, resolve_release, row_footprint, scene_bounds, Viewport, SNAP_TOLERANCE, VIEW_PAD,
 };
@@ -298,7 +298,7 @@ fn monitor_row_nix(row: &MonitorRow) -> String {
         if row.disabled.contains(&feature.path) {
             continue;
         }
-        if !feature.present && !feature.dirty.get() {
+        if feature_unchanged(feature.present, feature.dirty.get()) {
             continue;
         }
         let literal = feature.editor.to_nix();
@@ -1241,9 +1241,16 @@ pub(crate) fn monitor_scaffold(
 
 #[cfg(test)]
 mod tests {
-    use super::{output_scan, refresh_literal};
+    use super::{
+        build_monitors, monitor_scaffold, monitors_nix, output_scan, refresh_literal, scene_bounds,
+        Editor,
+    };
+    use crate::model::Record;
+    use gtk::prelude::*;
 
     #[test]
+    // INVENTORY: monitors.5.1
+    // INVENTORY: monitors.5.2
     fn keeps_fractional_refresh_rates() {
         assert_eq!(refresh_literal(59.94), "59.94");
         assert_eq!(refresh_literal(144.0), "144");
@@ -1251,6 +1258,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.1.4
+    // INVENTORY: monitors.2.2
+    // INVENTORY: monitors.5.7
     fn reads_grouped_and_unknown_output_fields() {
         let value = r#"{
           "eDP-1" = {
@@ -1289,6 +1299,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.1.2
     fn rejects_apply_wrapped_outputs() {
         let value = "map withIcc [ { name = \"eDP-1\"; width = 1920; } ]";
         let error = output_scan(value).unwrap_err();
@@ -1296,9 +1307,194 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.1.3
     fn rejects_non_attrset_output() {
         let value = "{ \"eDP-1\" = [ 1920 ]; }";
         let error = output_scan(value).unwrap_err();
         assert!(error.contains("output 'eDP-1'"));
+    }
+
+    #[test]
+    // INVENTORY: monitors.1.1
+    fn a_value_that_is_not_a_literal_attribute_set_is_rejected() {
+        let error = output_scan("\"eDP-1\"").unwrap_err();
+        assert!(error.contains("must be a literal attribute set"), "{error}");
+        assert!(error.contains("Do not wrap it in map"), "{error}");
+    }
+
+    #[test]
+    // INVENTORY: monitors.1.5
+    fn adding_an_output_appends_a_scaffolded_row() {
+        let scan = monitor_scaffold(&[], None);
+        assert!(scan.name.is_empty());
+        let field = |name: &str| {
+            scan.fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(field("width"), Some("1920"));
+        assert_eq!(field("height"), Some("1080"));
+        assert_eq!(field("refresh"), Some("60"));
+        assert_eq!(field("xPos"), Some("0"));
+        assert_eq!(field("yPos"), Some("0"));
+        assert_eq!(field("scale"), Some("1.0"));
+        assert_eq!(field("transform"), Some("\"normal\""));
+
+        let picked = (
+            "HDMI-A-1".to_string(),
+            crate::monitor_detect::DetectedMode {
+                width: 2560,
+                height: 1440,
+                refresh: 144.0,
+                preferred: false,
+                current: false,
+            },
+        );
+        let scan = monitor_scaffold(&[], Some(&picked));
+        assert_eq!(scan.name, "HDMI-A-1");
+        assert!(scan
+            .fields
+            .contains(&("width".to_string(), "2560".to_string())));
+        assert!(scan
+            .fields
+            .contains(&("height".to_string(), "1440".to_string())));
+        assert!(scan
+            .fields
+            .contains(&("refresh".to_string(), "144".to_string())));
+    }
+
+    fn record(value: &str) -> Record {
+        Record {
+            value: value.to_string(),
+            file: "/tmp/nsg-mon.nix".to_string(),
+            ..Record::default()
+        }
+    }
+
+    fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(label) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(found) = find_button(&current, label) {
+                return Some(found);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: monitors.1.6
+    // INVENTORY: monitors.1.7
+    // INVENTORY: monitors.1.8
+    fn removing_and_naming_outputs_keeps_the_remaining_rows() {
+        if gtk::init().is_err() {
+            eprintln!("skipping monitors runtime check: no display");
+            return;
+        }
+        let value = r#"{
+          "eDP-1" = { width = 1920; height = 1080; refresh = 60; xPos = 0; yPos = 0; scale = 1.0; };
+          "HDMI-A-1" = { width = 2560; height = 1440; refresh = 144; xPos = 1920; yPos = 0; scale = 1.0; };
+        }"#;
+        let editor = build_monitors(&record(value));
+        let Editor::Monitors { root, rows, .. } = editor else {
+            panic!("monitors editor expected");
+        };
+        assert_eq!(rows.borrow().len(), 2);
+        {
+            let rows = rows.borrow();
+            rows[0].name.set_text("DP-1");
+            rows[1].name.set_text("DP-1");
+            rows[1].width.set_value(1280.0);
+        }
+        let nix = monitors_nix(&rows.borrow());
+        assert!(nix.contains("DP-1 = { width = 1920;"), "{nix}");
+        assert!(!nix.contains("width = 1280;"), "{nix}");
+
+        {
+            let rows = rows.borrow();
+            rows[0].name.set_text("eDP-1");
+            rows[1].name.set_text("HDMI-A-1");
+        }
+        let root_widget: gtk::Widget = root.clone().upcast();
+        let remove = find_button(&root_widget, "Remove monitor").expect("remove button");
+        remove.emit_by_name::<()>("clicked", &[]);
+        assert_eq!(rows.borrow().len(), 1);
+        assert_eq!(rows.borrow()[0].name.text(), "HDMI-A-1");
+
+        rows.borrow()[0].name.set_text("");
+        let nix = monitors_nix(&rows.borrow());
+        assert_eq!(nix.replace(' ', ""), "{}");
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: monitors.3.6
+    fn scene_bounds_cover_every_output_row() {
+        if gtk::init().is_err() {
+            eprintln!("skipping monitors runtime check: no display");
+            return;
+        }
+        let value = r#"{
+          "eDP-1" = { width = 1920; height = 1080; refresh = 60; xPos = 0; yPos = 0; scale = 1.0; };
+          "HDMI-A-1" = { width = 2560; height = 1440; refresh = 144; xPos = 1920; yPos = 0; scale = 1.0; };
+        }"#;
+        let editor = build_monitors(&record(value));
+        let Editor::Monitors { rows, .. } = editor else {
+            panic!("monitors editor expected");
+        };
+        let bounds = scene_bounds(&rows.borrow()).expect("scene bounds");
+        assert_eq!(bounds, (0.0, 0.0, 4480.0, 1440.0));
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: monitors.5.3
+    // INVENTORY: monitors.5.4
+    // INVENTORY: monitors.5.5
+    // INVENTORY: monitors.5.6
+    // INVENTORY: monitors.5.8
+    fn serializer_writes_primary_enabled_groups_and_empty_outputs() {
+        if gtk::init().is_err() {
+            eprintln!("skipping monitors runtime check: no display");
+            return;
+        }
+        let value = r#"{
+          "eDP-1" = {
+            width = 1920;
+            height = 1080;
+            refresh = 60;
+            xPos = 0;
+            yPos = 0;
+            scale = 1.0;
+            primary = true;
+            enabled = false;
+            mirror = "HDMI-A-1";
+            hdr = { enabled = true; maxLuminance = 1000; };
+          };
+        }"#;
+        let editor = build_monitors(&record(value));
+        let Editor::Monitors { rows, .. } = editor else {
+            panic!("monitors editor expected");
+        };
+        let nix = monitors_nix(&rows.borrow());
+        assert!(nix.contains("primary = true;"), "{nix}");
+        assert!(nix.contains("enabled = false;"), "{nix}");
+        assert!(nix.contains("mirror = \"HDMI-A-1\";"), "{nix}");
+        let width = nix.find("width =").expect("width");
+        let group = nix.find("hdr = {").expect("hdr group");
+        assert!(width < group, "{nix}");
+        assert!(
+            nix.contains("hdr = { enabled = true; maxLuminance = 1000; };"),
+            "{nix}"
+        );
+        assert!(!nix.contains("hdr.enabled"), "{nix}");
+        assert_eq!(monitors_nix(&[]).replace(' ', ""), "{}");
     }
 }

@@ -428,6 +428,10 @@ fn unique_container_name(rows: &[DockerRow]) -> String {
         .iter()
         .map(|row| row.key.text().trim().to_string())
         .collect();
+    next_container_name(&names)
+}
+
+fn next_container_name(names: &[String]) -> String {
     let mut index = 1;
     loop {
         let candidate = if index == 1 {
@@ -675,6 +679,11 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: docker.2.1
+    // INVENTORY: docker.2.2
+    // INVENTORY: docker.2.3
+    // INVENTORY: docker.2.4
+    // INVENTORY: docker.2.6
     fn serializes_and_rescans_the_same_containers() {
         let containers = scan_containers(SAMPLE);
         let nix = serialize_containers(&containers);
@@ -688,6 +697,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: docker.1.8
     fn keeps_unknown_container_fields() {
         let containers = scan_containers("{ web = { image = \"nginx\"; user = \"1000:1000\"; }; }");
         assert!(containers[0].extras.contains("user = \"1000:1000\";"));
@@ -696,6 +706,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: docker.1.7
     fn keeps_absent_fields_absent() {
         let containers = scan_containers("{ web = { image = \"nginx\"; }; }");
         let nix = serialize_containers(&containers);
@@ -707,6 +718,105 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: docker.1.1
+    fn default_field_names_match_the_declarative_schema() {
+        let schema = ContainerSchema::default();
+        assert_eq!(schema.image, "image");
+        assert_eq!(schema.ports, "ports");
+        assert_eq!(schema.volumes, "volumes");
+        assert_eq!(schema.environment, "environment");
+        assert_eq!(schema.auto_start, "autoStart");
+        assert_eq!(
+            schema.field_names(),
+            ["image", "ports", "volumes", "environment", "autoStart"]
+        );
+    }
+
+    #[test]
+    // INVENTORY: docker.1.3
+    fn an_empty_field_name_hides_that_field() {
+        let schema = ContainerSchema {
+            ports: "".to_string(),
+            auto_start: " ".to_string(),
+            ..ContainerSchema::default()
+        };
+        assert!(!schema.field_names().contains(&"ports"));
+        let containers = vec![ContainerFields {
+            name: "web".into(),
+            image: "nginx".into(),
+            image_present: true,
+            ports: vec!["8080:80".into()],
+            ports_present: true,
+            auto_start: true,
+            auto_start_present: true,
+            ..ContainerFields::default()
+        }];
+        let nix = serialize_containers_with(&containers, &schema);
+        assert!(!nix.contains("ports ="), "{nix}");
+        assert!(!nix.contains("autoStart ="), "{nix}");
+    }
+
+    #[test]
+    // INVENTORY: docker.1.9
+    fn empty_port_volume_and_environment_rows_are_dropped() {
+        assert_eq!(parse_string_list("[ \"\" \"8080:80\" ]"), ["8080:80"]);
+        let containers = vec![ContainerFields {
+            name: "web".into(),
+            image: "nginx".into(),
+            image_present: true,
+            ports: parse_string_list("[ \"\" \"8080:80\" ]"),
+            ports_present: true,
+            volumes: parse_string_list("[ \"\" ]"),
+            volumes_present: true,
+            environment: vec![("TZ".into(), "UTC".into())],
+            environment_present: true,
+            ..ContainerFields::default()
+        }];
+        let nix = serialize_containers(&containers);
+        assert!(nix.contains("ports = [ \"8080:80\" ];"), "{nix}");
+        assert!(nix.contains("volumes = [  ];"), "{nix}");
+        assert!(nix.contains("environment = { TZ = \"UTC\"; };"), "{nix}");
+    }
+
+    #[test]
+    // INVENTORY: docker.2.5
+    fn non_identifier_environment_keys_are_quoted() {
+        let containers = vec![ContainerFields {
+            name: "web".into(),
+            environment: vec![("bad key".into(), "x".into())],
+            environment_present: true,
+            ..ContainerFields::default()
+        }];
+        let nix = serialize_containers(&containers);
+        assert!(nix.contains("\"bad key\" = \"x\";"), "{nix}");
+    }
+
+    #[test]
+    // INVENTORY: docker.2.7
+    fn an_empty_container_set_writes_an_empty_set() {
+        assert_eq!(serialize_containers(&[]), "{  }");
+        assert_eq!(serialize_containers(&[]).trim(), "{  }");
+    }
+
+    #[test]
+    // INVENTORY: docker.2.8
+    fn auto_start_is_omitted_when_its_field_is_hidden() {
+        let schema = ContainerSchema {
+            auto_start: String::new(),
+            ..ContainerSchema::default()
+        };
+        let containers = vec![ContainerFields {
+            name: "web".into(),
+            auto_start: true,
+            auto_start_present: true,
+            ..ContainerFields::default()
+        }];
+        let nix = serialize_containers_with(&containers, &schema);
+        assert!(!nix.contains("autoStart"), "{nix}");
+    }
+
+    #[test]
+    // INVENTORY: docker.1.2
     fn supports_custom_field_names() {
         let schema = ContainerSchema {
             image: "image".into(),
@@ -726,5 +836,59 @@ mod tests {
         assert!(nix.contains("enabled = true;"));
         let round_trip = scan_containers_with(&nix, &schema);
         assert_eq!(round_trip, containers);
+    }
+
+    #[test]
+    // INVENTORY: docker.1.4
+    fn t_docker_1_4_add_appends_a_unique_container_with_the_configured_default() {
+        assert_eq!(next_container_name(&[]), "container");
+        assert_eq!(
+            next_container_name(&["container".to_string(), "container2".to_string()]),
+            "container3"
+        );
+        let schema = ContainerSchema {
+            auto_start_default: false,
+            ..ContainerSchema::default()
+        };
+        let fields = ContainerFields::new("container".to_string(), &schema);
+        assert_eq!(fields.name, "container");
+        assert!(!fields.auto_start);
+        assert!(fields.auto_start_present);
+        let nix = serialize_containers_with(&[fields], &schema);
+        assert!(nix.contains("container = {"), "{nix}");
+        assert!(nix.contains("autoStart = false;"), "{nix}");
+    }
+
+    #[test]
+    // INVENTORY: docker.1.5
+    fn t_docker_1_5_each_container_edits_image_ports_volumes_environment_and_autostart() {
+        let mut fields = scan_containers(SAMPLE);
+        let edited = &mut fields[0];
+        edited.image = "nginx:1.29".to_string();
+        edited.ports = vec!["8080:80".to_string()];
+        edited.volumes = vec!["conf:/etc/nginx".to_string()];
+        edited.environment = vec![("TZ".to_string(), "UTC".to_string())];
+        edited.auto_start = false;
+        let nix = serialize_containers(&fields);
+        let rescanned = scan_containers(&nix);
+        assert_eq!(rescanned[0].image, "nginx:1.29");
+        assert_eq!(rescanned[0].ports, ["8080:80"]);
+        assert_eq!(rescanned[0].volumes, ["conf:/etc/nginx"]);
+        assert_eq!(
+            rescanned[0].environment,
+            [("TZ".to_string(), "UTC".to_string())]
+        );
+        assert!(!rescanned[0].auto_start);
+    }
+
+    #[test]
+    // INVENTORY: docker.1.6
+    fn t_docker_1_6_remove_drops_the_container_from_the_serialized_set() {
+        let mut fields = scan_containers(SAMPLE);
+        fields.retain(|container| container.name != "web");
+        let nix = serialize_containers(&fields);
+        assert!(!nix.contains("web = {"), "{nix}");
+        assert!(nix.contains("db = {"), "{nix}");
+        assert_eq!(scan_containers(&nix).len(), 1);
     }
 }

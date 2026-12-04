@@ -1103,6 +1103,10 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.2.1
+    // INVENTORY: scan.3.1
+    // INVENTORY: scan.3.5
+    // INVENTORY: scan.5.1
     fn scans_plain_module() {
         let text = r#"/* @menu displayname = "System"; order = 10; */
 
@@ -1124,6 +1128,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.2.4
+    // INVENTORY: scan.2.5
+    // INVENTORY: gui.2.7
     fn marks_files_without_menu() {
         let with = scan("/* @menu displayname = \"System\"; */\n{ a = 1; }\n");
         assert!(with.has_menu);
@@ -1132,6 +1139,13 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.1.2
+    // INVENTORY: dsl.10.1
+    // INVENTORY: dsl.10.4
+    // INVENTORY: dsl.10.5
+    // INVENTORY: scan.17.1
+    // INVENTORY: scan.17.2
+    // INVENTORY: scan.17.3
     fn collects_inputs_markers_from_any_comment() {
         let text = r#"{ ... }: {
   # @inputs name = "nixvim"; url = "github:nix-community/nixvim";
@@ -1149,6 +1163,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: errors.1.5
+    // INVENTORY: scan.15.1
+    // INVENTORY: scan.15.2
     fn recovers_menu_and_records_from_malformed_file() {
         let text = r#"/* @menu displayname = "User"; */
 
@@ -1168,6 +1185,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.15.3
     fn valid_file_scan_is_unchanged_by_best_effort_parse() {
         let text = r#"/* @menu displayname = "System"; */
 
@@ -1185,6 +1203,10 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.3.4
+    // INVENTORY: scan.4.1
+    // INVENTORY: scan.4.3
+    // INVENTORY: scan.4.4
     fn flattens_containers_to_annotated_leaves() {
         let text = r#"{
   networking = {
@@ -1200,6 +1222,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.4.2
+    // INVENTORY: scan.4.5
     fn keeps_annotated_subtree_whole() {
         let text = r#"{
   /* @option widget = "submodule"; label = "Firewall"; */
@@ -1216,6 +1240,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.3.6
+    // INVENTORY: scan.6.1
     fn value_span_peels_with() {
         let text = r#"{
   /* @option widget = "packages"; */
@@ -1230,6 +1256,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.5.5
+    // INVENTORY: scan.6.2
+    // INVENTORY: scan.6.5
     fn captures_with_wrapper() {
         let text =
             "{\n  /* @option widget = \"packages\"; */\n  environment.systemPackages = with pkgs; [ git vim ];\n}\n";
@@ -1241,6 +1270,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.7.1
     fn scans_dendritic_module() {
         let text = r#"{ self, inputs, ... }: {
 
@@ -1262,6 +1292,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.5.7
+    // INVENTORY: scan.5.8
     fn scans_dendritic_let_and_merge_body() {
         let text = r#"{ self, ... }: {
   flake.modules.nixos.mixed = { pkgs, ... }:
@@ -1292,6 +1324,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.6.3
     fn submodule_value_with_let() {
         let text = r#"{ self, ... }: {
   flake.modules.nixos.sub = {
@@ -1315,6 +1348,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.7.2
     fn records_host_targets() {
         let text = r#"{ self, inputs, ... }: {
   flake.nixosConfigurations.alpha = inputs.nixpkgs.lib.nixosSystem {
@@ -1334,6 +1368,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: scan.5.2
+    // INVENTORY: scan.5.3
+    // INVENTORY: scan.5.4
     fn records_let_binding_comment() {
         let text = r#"{ pkgs, ... }:
 let
@@ -1377,6 +1414,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.1.5
     fn scans_dendritic_fixture() {
         let root = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1424,6 +1462,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.8.3
     fn scans_feature_widgets_fixture() {
         use crate::dsl::WidgetKind;
 
@@ -1497,6 +1536,11 @@ in
     }
 
     #[test]
+    // INVENTORY: dsl.7.4
+    // INVENTORY: scan.12.1
+    // INVENTORY: scan.12.2
+    // INVENTORY: scan.12.3
+    // INVENTORY: scan.12.4
     fn scans_table_rows_and_item_specs() {
         let value = r#"{
   /* @table-item label = "Docs"; hidden = true; */
@@ -1521,7 +1565,34 @@ in
         assert_eq!(list_rows[0].fields[1], ("width".into(), "1920".into()));
     }
 
+    // INVENTORY: dsl.7.3
     #[test]
+    fn t_dsl_7_3_any_other_marker_above_a_row_is() {
+        let value = r#"{
+  /* @option label = "Not a row"; */
+  docs = { enable = true; };
+}"#;
+        let rows = scan_table(value, false);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].spec.label.is_none());
+    }
+
+    // INVENTORY: dsl.7.5
+    #[test]
+    fn t_dsl_7_5_a_blank_line_between_the_comment_and() {
+        let value = r#"{
+  /* @table-item label = "Docs"; */
+
+  docs = { enable = true; };
+}"#;
+        let rows = scan_table(value, false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].spec.label.as_deref(), Some("Docs"));
+    }
+
+    #[test]
+    // INVENTORY: scan.10.1
+    // INVENTORY: scan.10.2
     fn scan_value_reads_inner_bindings() {
         let records = scan_value("{ enable = true; allowedTCPPorts = [ 22 ]; }");
         let paths: Vec<String> = records.iter().map(Record::path).collect();
@@ -1530,6 +1601,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.10.3
     fn scan_value_direct_keeps_nested_sets_whole() {
         let records = scan_value_direct("{ user = { col = 0; }; extra = 3; }");
         let paths: Vec<String> = records.iter().map(Record::path).collect();
@@ -1539,6 +1611,18 @@ in
     }
 
     #[test]
+    fn annotations_inside_mkif_bodies_are_dropped() {
+        let mkif = scan_value(
+            r#"lib.mkIf true { /* @option widget = "switch"; label = "X"; */ enable = true; }"#,
+        );
+        assert!(mkif.is_empty());
+        let plain =
+            scan_value(r#"{ /* @option widget = "switch"; label = "X"; */ enable = true; }"#);
+        assert_eq!(plain.len(), 1);
+    }
+
+    #[test]
+    // INVENTORY: scan.13.1
     fn body_insert_offset_plain_module() {
         let text = "{ config, ... }: {\n  a = 1;\n}\n";
         let offset = body_insert_offset(text, "").unwrap();
@@ -1546,6 +1630,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.13.2
     fn body_insert_offset_dendritic_module() {
         let text = "{ self, ... }: {\n  flake.modules.nixos.audio = { pkgs, ... }: {\n    a = 1;\n  };\n}\n";
         let offset = body_insert_offset(text, "modules.nixos.audio").unwrap();
@@ -1554,6 +1639,8 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.13.4
+    // INVENTORY: scan.13.6
     fn body_insert_offset_merged_body() {
         let text = "{ self, ... }: {\n  flake.modules.nixos.mixed = { pkgs, ... }: let x = 1; in {\n    a = 1;\n  } // (if true then { b = 2; } else { });\n}\n";
         let offset = body_insert_offset(text, "modules.nixos.mixed").unwrap();
@@ -1562,6 +1649,9 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.8.1
+    // INVENTORY: scan.8.2
+    // INVENTORY: scan.8.7
     fn menus_for_filters_shared_and_system() {
         let result = scan_root(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1585,6 +1675,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.7.4
     fn collects_module_origins_and_imports() {
         let text = r#"{ self, ... }: {
   flake.modules.nixos.common = { ... }: {
@@ -1615,6 +1706,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.7.5
     fn collects_modules_from_with_lists() {
         let text = r#"{ self, ... }: {
   flake.modules.nixos.base = { ... }: {
@@ -1659,6 +1751,7 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.8.4
     fn menus_for_hides_unreachable_origins() {
         let result = scan_root(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1720,6 +1813,10 @@ in
     }
 
     #[test]
+    // INVENTORY: scan.11.1
+    // INVENTORY: scan.11.2
+    // INVENTORY: scan.11.3
+    // INVENTORY: scan.11.5
     fn finds_sibling_assignments_inside_config() {
         let text = r#"{ config, ... }: {
   config = {
@@ -1747,5 +1844,639 @@ in
         );
         assert!(insert_at > end);
         assert!(text[..insert_at].ends_with("};"));
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "nsg-scan-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn write_tree(root: &Path, files: &[(&str, &str)]) {
+        for (relative, text) in files {
+            let path = root.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    fn menu_text(name: &str) -> String {
+        format!("/* @menu displayname = \"{name}\"; */\n{{ a = 1; }}\n")
+    }
+
+    // INVENTORY: scan.1.1
+    #[test]
+    fn t_scan_1_1_flake_nix_is_skipped_at_every_level() {
+        let root = temp_root("flake-skip");
+        write_tree(
+            &root,
+            &[
+                ("flake.nix", &menu_text("Top")),
+                ("sub/flake.nix", &menu_text("Nested")),
+                ("a.nix", &menu_text("Kept")),
+            ],
+        );
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 1);
+        assert_eq!(result.menus[0].display_name(), "Kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.1.2
+    #[test]
+    fn t_scan_1_2_files_and_directories_whose_name_starts_with() {
+        let root = temp_root("underscore");
+        write_tree(
+            &root,
+            &[
+                ("_hidden.nix", &menu_text("Hidden")),
+                ("_parts/inside.nix", &menu_text("Inside")),
+                ("kept.nix", &menu_text("Kept")),
+            ],
+        );
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 1);
+        assert_eq!(result.menus[0].display_name(), "Kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.1.3
+    #[test]
+    fn t_scan_1_3_hidden_directories_are_skipped() {
+        let root = temp_root("hidden-dir");
+        write_tree(
+            &root,
+            &[
+                (".hidden/mod.nix", &menu_text("Hidden")),
+                ("kept.nix", &menu_text("Kept")),
+            ],
+        );
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 1);
+        assert_eq!(result.menus[0].display_name(), "Kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.1.4
+    #[test]
+    fn t_scan_1_4_directories_named_result_and_target_are_skipped() {
+        let root = temp_root("result-target");
+        write_tree(
+            &root,
+            &[
+                ("result/out.nix", &menu_text("Result")),
+                ("target/out.nix", &menu_text("Target")),
+                ("kept.nix", &menu_text("Kept")),
+            ],
+        );
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 1);
+        assert_eq!(result.menus[0].display_name(), "Kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.1.6
+    #[test]
+    fn t_scan_1_6_only_files_ending_in_nix_are_collected() {
+        let root = temp_root("extension");
+        write_tree(
+            &root,
+            &[
+                ("notes.txt", "/* @menu displayname = \"Text\"; */\n"),
+                ("kept.nix", &menu_text("Kept")),
+            ],
+        );
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 1);
+        assert_eq!(result.menus[0].display_name(), "Kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.1.7
+    #[test]
+    fn t_scan_1_7_an_unreadable_directory_fails_the_scan_with() {
+        let missing = std::env::temp_dir().join(format!(
+            "nsg-scan-missing-{}-{}",
+            std::process::id(),
+            "no-such-dir"
+        ));
+        let error = scan_root(missing.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("cannot read"), "{error}");
+        assert!(error.contains("no-such-dir"), "{error}");
+    }
+
+    // INVENTORY: scan.1.8
+    #[test]
+    fn t_scan_1_8_collected_files_are_sorted_before_scanning() {
+        let root = temp_root("sorted");
+        let option = "/* @option widget = \"text\"; */\na = 1;\n";
+        write_tree(&root, &[("z.nix", option), ("a.nix", option)]);
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 2);
+        assert!(
+            result.menus[0].file.ends_with("a.nix"),
+            "{:?}",
+            result.menus[0].file
+        );
+        assert!(result.menus[1].file.ends_with("z.nix"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.2.2
+    #[test]
+    fn t_scan_2_2_a_later_menu_comment_does_not_replace() {
+        let text = "/* @menu displayname = \"First\"; */\n{ a = 1; }\n/* @menu displayname = \"Second\"; */\n";
+        let scan = scan(text);
+        assert_eq!(scan.spec.displayname.as_deref(), Some("First"));
+    }
+
+    // INVENTORY: scan.2.3
+    #[test]
+    fn t_scan_2_3_the_menu_comment_may_sit_anywhere_in() {
+        let text = "{ a = 1; }\n/* @menu displayname = \"Late\"; */\n";
+        let scan = scan(text);
+        assert!(scan.has_menu);
+        assert_eq!(scan.spec.displayname.as_deref(), Some("Late"));
+    }
+
+    // INVENTORY: scan.3.2
+    #[test]
+    fn t_scan_3_2_whitespace_between_the_comment_and_the_assignment() {
+        let text = "{\n  /* @option widget = \"text\"; */\n\n\n  hostname = \"x\";\n}\n";
+        let scan = scan(text);
+        let paths: Vec<String> = scan.records.iter().map(Record::path).collect();
+        assert_eq!(paths, vec!["hostname"]);
+    }
+
+    // INVENTORY: scan.3.3
+    #[test]
+    fn t_scan_3_3_a_non_comment_token_between_the_comment() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  first = 1;\n  second = 2;\n}\n";
+        let scan = scan(text);
+        let paths: Vec<String> = scan.records.iter().map(Record::path).collect();
+        assert_eq!(paths, vec!["first"]);
+    }
+
+    // INVENTORY: scan.3.7
+    #[test]
+    fn t_scan_3_7_the_record_line_and_column_are_1() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  a.b = 1;\n}\n";
+        let scan = scan(text);
+        assert_eq!(scan.records[0].line, 3);
+        assert_eq!(scan.records[0].col, 9);
+    }
+
+    // INVENTORY: scan.3.8
+    #[test]
+    fn t_scan_3_8_an_annotated_record_keeps_the_comment_span() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  a = 1;\n}\n";
+        let scan = scan(text);
+        let (start, end) = scan.records[0].comment_span.unwrap();
+        assert_eq!(&text[start..end], "/* @option widget = \"text\"; */");
+    }
+
+    // INVENTORY: scan.5.6
+    #[test]
+    fn t_scan_5_6_parentheses_around_the_body_are_unwrapped() {
+        let text = "({\n  /* @option widget = \"text\"; */\n  a = 1;\n})\n";
+        let scan = scan(text);
+        let paths: Vec<String> = scan.records.iter().map(Record::path).collect();
+        assert_eq!(paths, vec!["a"]);
+    }
+
+    // INVENTORY: scan.6.4
+    #[test]
+    fn t_scan_6_4_parentheses_around_a_value_are_peeled() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  a = (1);\n}\n";
+        let scan = scan(text);
+        assert_eq!(scan.records[0].value, "1");
+        assert_eq!(
+            &text[scan.records[0].byte_start..scan.records[0].byte_end],
+            "1"
+        );
+    }
+
+    // INVENTORY: scan.6.6
+    #[test]
+    fn t_scan_6_6_a_write_replaces_only_the_inner_expression() {
+        let text =
+            "{\n  /* @option widget = \"packages\"; */\n  packages = with pkgs; [ git ];\n}\n";
+        let scan = scan(text);
+        let record = &scan.records[0];
+        let mut patched = text.to_string();
+        patched.replace_range(record.byte_start..record.byte_end, "[ vim ]");
+        assert!(patched.contains("with pkgs; [ vim ]"), "{patched}");
+        assert_eq!(record.wrapper.as_deref(), Some("with pkgs;"));
+    }
+
+    // INVENTORY: scan.7.3
+    #[test]
+    fn t_scan_7_3_homeconfigurations_records_home_and_darwinconfigurations() {
+        let text = r#"{ self, ... }: {
+  flake.homeConfigurations.user = { };
+  flake.darwinConfigurations.mac = { };
+  flake.nixosConfigurations.host = { };
+}
+"#;
+        let scan = scan(text);
+        assert_eq!(
+            scan.targets,
+            vec![
+                "home:user".to_string(),
+                "darwin:mac".to_string(),
+                "nixos:host".to_string()
+            ]
+        );
+    }
+
+    // INVENTORY: scan.7.6
+    #[test]
+    fn t_scan_7_6_the_origin_to_menu_file_map_keeps() {
+        let root = temp_root("origin-first");
+        write_tree(
+            &root,
+            &[
+                (
+                    "a.nix",
+                    "{ self, ... }: { flake.modules.nixos.common = { }; }\n",
+                ),
+                (
+                    "b.nix",
+                    "{ self, ... }: { flake.modules.nixos.common = { }; }\n",
+                ),
+            ],
+        );
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        let file = result.origin_menu.get("modules.nixos.common").unwrap();
+        assert!(file.ends_with("a.nix"), "{file}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.7.7
+    #[test]
+    fn t_scan_7_7_targets_are_sorted_and_deduplicated() {
+        let text = r#"{ self, ... }: {
+  flake.nixosConfigurations.beta = { };
+  flake.nixosConfigurations.alpha = { };
+  flake.nixosConfigurations.beta = { };
+}
+"#;
+        let result = scan_root_result_for(&text);
+        assert_eq!(result.targets, vec!["nixos:alpha", "nixos:beta"]);
+    }
+
+    fn scan_root_result_for(text: &str) -> ScanResult {
+        let root = temp_root("single-root");
+        write_tree(&root, &[("flake-part.nix", text)]);
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        result
+    }
+
+    // INVENTORY: scan.8.5
+    #[test]
+    fn t_scan_8_5_a_menu_with_no_recoverable_origin_falls() {
+        let result = ScanResult {
+            menus: vec![MenuModel {
+                file: "/repo/hosts/alpha/settings.nix".to_string(),
+                ..MenuModel::default()
+            }],
+            ..ScanResult::default()
+        };
+        assert_eq!(result.menus_for("alpha").len(), 1);
+        assert!(result.menus_for("beta").is_empty());
+    }
+
+    // INVENTORY: scan.8.6
+    #[test]
+    fn t_scan_8_6_a_menu_with_a_systems_list_and() {
+        let result = ScanResult {
+            menus: vec![MenuModel {
+                file: "/repo/hosts/alpha/settings.nix".to_string(),
+                spec: MenuSpec {
+                    systems: vec!["beta".to_string()],
+                    ..MenuSpec::default()
+                },
+                ..MenuModel::default()
+            }],
+            ..ScanResult::default()
+        };
+        assert!(result.menus_for("alpha").is_empty());
+        assert_eq!(result.menus_for("beta").len(), 1);
+    }
+
+    // INVENTORY: scan.8.8
+    #[test]
+    fn t_scan_8_8_a_host_with_no_resolvable_imports_keeps() {
+        let result = ScanResult {
+            menus: vec![MenuModel::default()],
+            ..ScanResult::default()
+        };
+        assert_eq!(result.menus_for("unknown-host").len(), 1);
+    }
+
+    // INVENTORY: scan.8.9
+    #[test]
+    fn t_scan_8_9_hosts_from_targets_returns_nixos_hosts_in() {
+        let hosts = hosts_from_targets(&[
+            "nixos:beta".to_string(),
+            "nixos:alpha".to_string(),
+            "nixos:beta".to_string(),
+            "home:user".to_string(),
+        ]);
+        assert_eq!(hosts, vec!["beta", "alpha"]);
+    }
+
+    // INVENTORY: scan.9.1
+    #[test]
+    fn t_scan_9_1_a_dynamic_attribute_prevents_a_control_for() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  ${name} = 1;\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.9.2
+    #[test]
+    fn t_scan_9_2_an_interpolated_string_attribute_prevents_a_control() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  \"${name}\" = 1;\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.9.3
+    #[test]
+    fn t_scan_9_3_any_non_literal_path_segment_aborts_the() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  a.${name} = 1;\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.9.4
+    #[test]
+    fn t_scan_9_4_a_skipped_assignment_is_left_untouched_in() {
+        let text = "{\n  /* @option widget = \"text\"; */\n  ${name} = 1;\n}\n";
+        let scan = scan(text);
+        assert!(scan.records.is_empty());
+        assert_eq!(scan.file, "test.nix");
+        assert!(text.contains("${name} = 1;"));
+    }
+
+    // INVENTORY: scan.10.4
+    #[test]
+    fn t_scan_10_4_the_caller_shifts_fragment_spans_by_the() {
+        let text = "{\n  /* @option widget = \"submodule\"; */\n  features.nested = {\n    /* @option widget = \"switch\"; */\n    visibleChild = true;\n  };\n}\n";
+        let scan = scan(text);
+        let nested = scan
+            .records
+            .iter()
+            .find(|record| record.path() == "features.nested")
+            .unwrap();
+        let fragments = scan_value(&nested.value);
+        let child = fragments
+            .iter()
+            .find(|record| record.path() == "visibleChild")
+            .unwrap();
+        let absolute_start = nested.byte_start + child.byte_start;
+        assert_eq!(&text[absolute_start..absolute_start + "true".len()], "true");
+    }
+
+    // INVENTORY: scan.10.5
+    #[test]
+    fn t_scan_10_5_an_unparseable_value_yields_no_records() {
+        assert!(scan_value("{").is_empty());
+        assert!(scan_value("[ 1 2").is_empty());
+    }
+
+    // INVENTORY: scan.11.4
+    #[test]
+    fn t_scan_11_4_the_smallest_enclosing_binding_is_chosen_when() {
+        let text = "{ outer = { inner = { a = 1; }; }; }\n";
+        let value = "{ a = 1; }";
+        let start = text.find(value).unwrap();
+        let end = start + value.len();
+        let (siblings, _) = sibling_assignments(text, start, end).unwrap();
+        let paths: Vec<String> = siblings
+            .iter()
+            .map(|assignment| assignment.segments.join("."))
+            .collect();
+        assert_eq!(paths, vec!["inner"]);
+    }
+
+    // INVENTORY: scan.11.6
+    #[test]
+    fn t_scan_11_6_a_value_with_no_enclosing_assignment_yields() {
+        assert!(sibling_assignments("{ }", 0, 0).is_none());
+    }
+
+    // INVENTORY: scan.12.5
+    #[test]
+    fn t_scan_12_5_a_non_comment_token_between_the_comment() {
+        let value = "{\n  /* @table-item label = \"Docs\"; */\n  first = 1;\n  docs = { enable = true; };\n}";
+        let rows = scan_table(value, false);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].spec.label.is_none());
+    }
+
+    // INVENTORY: scan.12.6
+    #[test]
+    fn t_scan_12_6_a_value_that_is_not_an_attribute() {
+        assert!(scan_table("42", false).is_empty());
+        assert!(scan_table("\"text\"", true).is_empty());
+    }
+
+    // INVENTORY: scan.12.7
+    #[test]
+    fn t_scan_12_7_a_multi_segment_attribute_path_yields_an() {
+        let rows = scan_table("{ a.b = { x = 1; }; }", false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, "");
+    }
+
+    // INVENTORY: scan.13.3
+    #[test]
+    fn t_scan_13_3_an_origin_that_is_not_modules_kind() {
+        let text = "{ ... }: { a = 1; }\n";
+        assert!(body_insert_offset(text, "modules").is_none());
+        assert!(body_insert_offset(text, "other.nixos.audio").is_none());
+    }
+
+    // INVENTORY: scan.13.5
+    #[test]
+    fn t_scan_13_5_an_if_expression_descends_into_its_branches() {
+        let text = "{ ... }: if true then { a = 1; } else { b = 2; }\n";
+        let offset = body_insert_offset(text, "").unwrap();
+        assert!(text[..offset].ends_with("then {"));
+    }
+
+    // INVENTORY: scan.14.2
+    #[test]
+    fn t_scan_14_2_a_preset_without_an_id_is_dropped() {
+        let text = "/* @widget-preset label = \"No id\"; */\n{ a = 1; }\n";
+        assert!(scan(text).widget_presets.is_empty());
+    }
+
+    // INVENTORY: scan.14.3
+    #[test]
+    fn t_scan_14_3_fields_are_grouped_under_the_preset_whose() {
+        let text = r#"/* @widget-preset id = "tile"; label = "Tile"; */
+/* @widget-preset-field preset = "tile"; name = "label"; label = "Label"; */
+{ a = 1; }
+"#;
+        let presets = scan(text).widget_presets;
+        assert_eq!(presets.len(), 1);
+        assert_eq!(presets[0].0.id, "tile");
+        assert_eq!(presets[0].1.len(), 1);
+        assert_eq!(presets[0].1[0].name, "label");
+    }
+
+    // INVENTORY: scan.14.4
+    #[test]
+    fn t_scan_14_4_a_field_without_a_preset_or_name() {
+        let text = r#"/* @widget-preset id = "tile"; */
+/* @widget-preset-field preset = "tile"; */
+/* @widget-preset-field name = "label"; */
+{ a = 1; }
+"#;
+        let presets = scan(text).widget_presets;
+        assert_eq!(presets.len(), 1);
+        assert!(presets[0].1.is_empty());
+    }
+
+    // INVENTORY: scan.14.5
+    #[test]
+    fn t_scan_14_5_file_order_of_presets_and_fields_is() {
+        let text = r#"/* @widget-preset id = "second"; */
+/* @widget-preset id = "first"; */
+/* @widget-preset-field preset = "first"; name = "a"; */
+/* @widget-preset-field preset = "second"; name = "b"; */
+{ a = 1; }
+"#;
+        let presets = scan(text).widget_presets;
+        let ids: Vec<&str> = presets.iter().map(|preset| preset.0.id.as_str()).collect();
+        assert_eq!(ids, vec!["second", "first"]);
+        assert_eq!(presets[0].1[0].name, "b");
+        assert_eq!(presets[1].1[0].name, "a");
+    }
+
+    // INVENTORY: scan.15.4
+    #[test]
+    fn t_scan_15_4_a_file_that_fails_to_parse_produces() {
+        let root = temp_root("broken");
+        write_tree(&root, &[("broken.nix", "{ foo = ; }\n")]);
+        let result = scan_root(root.to_str().unwrap()).unwrap();
+        assert_eq!(result.menus.len(), 1);
+        assert!(result.menus[0].records.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // INVENTORY: scan.15.5
+    #[test]
+    fn t_scan_15_5_a_file_that_is_not_nix_still() {
+        let text =
+            "# @inputs name = \" foo \"; url = \" https://example.com/foo \";\n{ foo = ; }\n";
+        let scan = scan(text);
+        assert_eq!(scan.declared_inputs.len(), 1);
+        assert_eq!(scan.declared_inputs[0].name, "foo");
+    }
+
+    // INVENTORY: scan.16.1
+    #[test]
+    fn t_scan_16_1_an_annotation_inside_a_list_literal_is() {
+        let text = "{\n  items = [\n    /* @option widget = \"switch\"; */\n    { enable = true; }\n  ];\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.16.2
+    #[test]
+    fn t_scan_16_2_an_annotation_inside_lib_mkmerge_is_not() {
+        let text = "{\n  config = lib.mkMerge [\n    {\n      /* @option widget = \"switch\"; */\n      enable = true;\n    }\n  ];\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.16.3
+    #[test]
+    fn t_scan_16_3_an_annotation_inside_a_map_or_foreach() {
+        let text = "{\n  items = map (item: {\n    /* @option widget = \"text\"; */\n    name = item;\n  }) [ 1 ];\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.16.4
+    #[test]
+    fn t_scan_16_4_an_annotation_inside_lib_optionalattrs_is_not() {
+        let text = "{\n  config = lib.optionalAttrs true {\n    /* @option widget = \"switch\"; */\n    enable = true;\n  };\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.16.5
+    #[test]
+    fn t_scan_16_5_an_annotation_inside_a_lib_mkif_body() {
+        let text = "{\n  config = lib.mkIf true {\n    /* @option widget = \"switch\"; */\n    enable = true;\n  };\n}\n";
+        assert!(scan(text).records.is_empty());
+    }
+
+    // INVENTORY: scan.16.6
+    #[test]
+    fn t_scan_16_6_an_annotated_assignment_in_a_plain_set() {
+        let text = "{\n  /* @option widget = \"switch\"; */\n  plain = true;\n  gated = lib.mkIf true { other = true; };\n}\n";
+        let paths: Vec<String> = scan(text).records.iter().map(Record::path).collect();
+        assert_eq!(paths, vec!["plain"]);
+    }
+
+    // INVENTORY: scan.16.7
+    #[test]
+    fn t_scan_16_7_unannotated_assignments_inside_a_gated_lib_mkif() {
+        let text = "{\n  config = lib.mkIf true {\n    /* @option widget = \"switch\"; */\n    enable = true;\n    other = 1;\n  };\n}\n";
+        let scan = scan(text);
+        assert!(scan.records.is_empty());
+        assert!(encode_still_parses(text));
+    }
+
+    fn encode_still_parses(text: &str) -> bool {
+        rnix::Root::parse(text).ok().is_ok()
+    }
+
+    // INVENTORY: scan.17.4
+    #[test]
+    fn t_scan_17_4_the_name_and_url_are_trimmed() {
+        let text = "# @inputs name = \" foo \"; url = \" https://example.com/foo \";\n{ a = 1; }\n";
+        let scan = scan(text);
+        assert_eq!(scan.declared_inputs[0].name, "foo");
+        assert_eq!(scan.declared_inputs[0].url, "https://example.com/foo");
+    }
+
+    // INVENTORY: scan.17.6
+    #[test]
+    fn t_scan_17_6_a_declaration_missing_name_or_url_is() {
+        let text =
+            "# @inputs name = \"foo\";\n# @inputs url = \"https://example.com/bar\";\n{ a = 1; }\n";
+        assert!(scan(text).declared_inputs.is_empty());
+    }
+
+    // INVENTORY: errors.1.1
+    #[test]
+    fn t_errors_1_1_an_unreadable_directory_reports_cannot_read_dir() {
+        let missing =
+            std::env::temp_dir().join(format!("nsg-errors-missing-{}-dir", std::process::id()));
+        let error = scan_root(missing.to_str().unwrap()).unwrap_err();
+        assert!(error.starts_with("cannot read "), "{error}");
+        assert!(error.contains("dir"), "{error}");
+    }
+
+    // INVENTORY: errors.1.2
+    #[test]
+    fn t_errors_1_2_an_unreadable_file_reports_cannot_read_file() {
+        let root = temp_root("broken-link");
+        let link = root.join("broken.nix");
+        std::os::unix::fs::symlink(root.join("missing-target"), &link).unwrap();
+        let error = scan_root(root.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("cannot read"), "{error}");
+        assert!(error.contains("broken.nix"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -501,6 +501,10 @@ fn plugin_path_nix(record: &Record) -> String {
         .join(".")
 }
 
+fn should_write_child(present: bool, unchanged: bool) -> bool {
+    present || !unchanged
+}
+
 fn plugins_nix(rows: &[PluginRow]) -> String {
     let parts: Vec<String> = rows
         .iter()
@@ -514,14 +518,13 @@ fn plugins_nix(rows: &[PluginRow]) -> String {
                 fields.push(format!("enable = {};", row.enable.to_nix()));
             }
             for child in &row.children {
-                if !child.present && child.editor.unchanged(&child.record.value) {
-                    continue;
+                if should_write_child(child.present, child.editor.unchanged(&child.record.value)) {
+                    fields.push(format!(
+                        "{} = {};",
+                        plugin_path_nix(&child.record),
+                        child.editor.to_nix()
+                    ));
                 }
-                fields.push(format!(
-                    "{} = {};",
-                    plugin_path_nix(&child.record),
-                    child.editor.to_nix()
-                ));
             }
             format!(
                 "{} = {{ {} }};",
@@ -550,16 +553,20 @@ fn plugin_enable(id: &str, leaves: &[Record]) -> (Editor, String, bool) {
         .iter()
         .find(|field| field.segments.as_slice() == ["enable"]);
     let present = record.is_some();
-    let fallback = if plugin_spec(id).is_some() {
-        "true"
-    } else {
-        "false"
-    };
+    let fallback = enable_default(id);
     let original = record
         .map(|field| field.value.clone())
         .unwrap_or_else(|| fallback.to_string());
     let value = record.map(|field| field.value.as_str()).unwrap_or(fallback);
     (Editor::Switch(build_switch(value)), original, present)
+}
+
+fn enable_default(id: &str) -> &'static str {
+    if plugin_spec(id).is_some() {
+        "true"
+    } else {
+        "false"
+    }
 }
 
 /// A plugin setting's control: the registry decides between a switch, a
@@ -632,38 +639,38 @@ fn plugin_children(
     schema: &[SchemaField],
     ctx: &BuildContext,
 ) -> Vec<PluginChild> {
-    let mut children = Vec::new();
+    merge_plugin_child_records(leaves, schema)
+        .into_iter()
+        .map(|(record, present)| PluginChild {
+            editor: build_plugin_child(id, &record, ctx),
+            record,
+            present,
+        })
+        .collect()
+}
+
+/// Merge the settings leaves already present in configuration with the
+/// declarative fields read from the plugin's QML. Configured values win; a
+/// QML default fills gaps and is marked absent until the user changes it.
+fn merge_plugin_child_records(leaves: &[Record], schema: &[SchemaField]) -> Vec<(Record, bool)> {
+    let mut merged = Vec::new();
     let mut used = vec![false; leaves.len()];
     for field in schema {
         let segments = vec!["settings".to_string(), field.key.clone()];
         if let Some(index) = leaves.iter().position(|leaf| leaf.segments == segments) {
             used[index] = true;
-            let record = leaves[index].clone();
-            children.push(PluginChild {
-                editor: build_plugin_child(id, &record, ctx),
-                record,
-                present: true,
-            });
+            merged.push((leaves[index].clone(), true));
         } else {
-            let record = schema_record(field);
-            children.push(PluginChild {
-                editor: build_plugin_child(id, &record, ctx),
-                record,
-                present: false,
-            });
+            merged.push((schema_record(field), false));
         }
     }
     for (index, leaf) in leaves.iter().enumerate() {
         if used[index] || leaf.segments.as_slice() == ["enable"] {
             continue;
         }
-        children.push(PluginChild {
-            editor: build_plugin_child(id, leaf, ctx),
-            record: leaf.clone(),
-            present: true,
-        });
+        merged.push((leaf.clone(), true));
     }
-    children
+    merged
 }
 
 fn schema_record(field: &SchemaField) -> Record {
@@ -1154,6 +1161,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.2.3
     fn availability_filter_drops_present_ids() {
         let source = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let taken = vec!["b".to_string()];
@@ -1187,6 +1195,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.2.4
     fn picker_label_prefers_registry_name() {
         let mut names = HashMap::new();
         names.insert("nixMonitor".to_string(), "Nix Monitor X".to_string());
@@ -1208,6 +1217,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.2.5
     fn schema_fetch_skips_rows_with_configured_settings() {
         let configured = vec![Record {
             segments: vec!["settings".to_string(), "showChevron".to_string()],
@@ -1480,5 +1490,120 @@ mod tests {
             "{written}"
         );
         assert!(!written.contains("settings.label"), "{written}");
+    }
+
+    fn schema_field(key: &str, kind: SchemaKind, default: &str) -> SchemaField {
+        SchemaField {
+            key: key.to_string(),
+            label: String::new(),
+            description: String::new(),
+            kind,
+            default: default.to_string(),
+            minimum: None,
+            maximum: None,
+        }
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.1
+    fn plugin_rows_are_grouped_by_id_with_an_enable_switch() {
+        let record = Record {
+            value: "{ alpha = { enable = true; settings = { show = true; }; }; beta = { enable = false; }; }"
+                .to_string(),
+            ..Record::default()
+        };
+        let groups = plugin_groups(&record, &BuildContext::default());
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "alpha");
+        assert_eq!(groups[1].0, "beta");
+        assert!(groups[0]
+            .1
+            .iter()
+            .any(|leaf| leaf.segments.first().map(String::as_str) == Some("enable")));
+        assert_eq!(enable_default("nixMonitor"), "true");
+        assert_eq!(enable_default("unknownPlugin"), "false");
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.2
+    fn settings_render_as_raw_unless_the_settings_attribute_is_an_annotated_submodule() {
+        assert_eq!(
+            plugin_field("nixMonitor", "settings.showGenerations").map(|field| field.kind),
+            Some(PluginFieldKind::Bool)
+        );
+        assert!(plugin_field("nixMonitor", "settings.notAField").is_none());
+        let raw = schema_record(&schema_field("targets", SchemaKind::Raw, "[]"));
+        assert_eq!(raw.spec.widget, Some(WidgetKind::Raw));
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.6
+    fn fetched_schema_fields_merge_in_while_configured_values_are_kept() {
+        let configured = Record {
+            segments: vec!["settings".to_string(), "showGenerations".to_string()],
+            value: "false".to_string(),
+            ..Record::default()
+        };
+        let schema = vec![
+            schema_field("showGenerations", SchemaKind::Bool, "true"),
+            schema_field("updateInterval", SchemaKind::Int, "5"),
+        ];
+        let merged = merge_plugin_child_records(&[configured], &schema);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].0.value, "false");
+        assert!(merged[0].1);
+        assert_eq!(merged[1].0.value, "5");
+        assert!(!merged[1].1);
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.7
+    fn a_known_plugin_defaults_its_enable_switch_to_true_and_an_unknown_one_to_false() {
+        assert_eq!(enable_default("dankMenu"), "true");
+        assert_eq!(enable_default("webSearch"), "true");
+        assert_eq!(enable_default("absPlayer"), "false");
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.8
+    fn absent_settings_are_not_written_and_present_ones_are_written() {
+        assert!(!should_write_child(false, true));
+        assert!(should_write_child(false, false));
+        assert!(should_write_child(true, true));
+        assert!(should_write_child(true, false));
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.9
+    fn removing_a_plugin_re_offers_its_id_in_the_picker() {
+        let source = vec!["alpha".to_string(), "beta".to_string()];
+        let before = available_ids(&source, &["alpha".to_string()]);
+        assert_eq!(before, ["beta"]);
+        let after = available_ids(&source, &[]);
+        assert_eq!(after, ["alpha", "beta"]);
+    }
+
+    #[test]
+    // INVENTORY: ojuny.2.10
+    fn a_plugin_with_custom_qml_keeps_its_existing_configuration_fields() {
+        let leaves = vec![
+            Record {
+                segments: vec!["enable".to_string()],
+                value: "true".to_string(),
+                ..Record::default()
+            },
+            Record {
+                segments: vec!["settings".to_string(), "showChevron".to_string()],
+                value: "false".to_string(),
+                ..Record::default()
+            },
+        ];
+        let merged = merge_plugin_child_records(&leaves, &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].0.segments,
+            ["settings".to_string(), "showChevron".to_string()]
+        );
+        assert!(merged[0].1);
     }
 }

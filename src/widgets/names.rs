@@ -332,6 +332,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: ojuny.5.3
     fn popout_help_covers_every_field() {
         for name in [
             "icon", "provider", "target", "action", "title", "iconFont", "checked", "when",
@@ -372,6 +373,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.5.2
     fn menu_provider_table_has_unique_labels() {
         let mut seen = std::collections::HashSet::new();
         for choice in MENU_PROVIDERS {
@@ -390,6 +392,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.1.5
+    // INVENTORY: ojuny.5.1
     fn apps_provider_is_top_level_only() {
         assert!(menu_provider_labels_for(true, None).contains(&"Apps List".to_string()));
         assert!(!menu_provider_labels_for(false, None).contains(&"Apps List".to_string()));

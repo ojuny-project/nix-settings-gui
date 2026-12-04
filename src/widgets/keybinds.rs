@@ -845,6 +845,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: keybinds.1.12
     fn splits_comma_separated_lists() {
         assert_eq!(csv_list("SUPER, SHIFT"), ["SUPER", "SHIFT"]);
         assert_eq!(csv_list(" , , "), [] as [&str; 0]);
@@ -852,6 +853,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: keybinds.1.11
     fn previews_modifier_plus_keys() {
         assert_eq!(
             bind_preview("SUPER, SHIFT", "Return, a"),
@@ -899,6 +901,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: keybinds.1.1
+    // INVENTORY: keybinds.1.4
     fn default_schema_matches_the_historical_shape() {
         let schema = BindSchema::from_spec(&OptionSpec::default());
         let names: Vec<&str> = schema
@@ -923,6 +927,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: keybinds.1.2
+    // INVENTORY: keybinds.1.5
     fn custom_schema_uses_declared_types() {
         let spec = OptionSpec {
             bind_fields: Some(vec!["key".into(), "command".into(), "repeat".into()]),
@@ -939,6 +945,85 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: keybinds.1.3
+    fn inferred_field_types_follow_the_field_name() {
+        let spec = OptionSpec {
+            bind_fields: Some(vec![
+                "modifier".into(),
+                "keys".into(),
+                "dispatcher".into(),
+                "repeat".into(),
+            ]),
+            ..OptionSpec::default()
+        };
+        let schema = BindSchema::from_spec(&spec);
+        assert_eq!(schema.kind("modifier"), Some(BindFieldKind::List));
+        assert_eq!(schema.kind("keys"), Some(BindFieldKind::List));
+        assert_eq!(schema.kind("dispatcher"), Some(BindFieldKind::Text));
+        assert_eq!(schema.kind("repeat"), Some(BindFieldKind::Text));
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: keybinds.1.6
+    // INVENTORY: keybinds.1.8
+    // INVENTORY: keybinds.1.9
+    // INVENTORY: keybinds.1.10
+    // INVENTORY: keybinds.1.13
+    fn keybind_rows_sort_add_remove_and_fall_back_to_raw() {
+        let record = Record {
+            value: "{ z = { group = \"b\"; subcat = \"z\"; }; a = { group = \"a\"; subcat = \"a\"; }; }".to_string(),
+            ..Record::default()
+        };
+        let editor = build_keybinds(&record);
+        let Editor::Keybinds { root, rows, .. } = &editor else {
+            panic!("expected keybinds");
+        };
+        assert_eq!(rows.borrow()[0].key.text().as_str(), "a");
+        assert_eq!(rows.borrow()[1].key.text().as_str(), "z");
+
+        let add = root
+            .last_child()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap();
+        add.emit_clicked();
+        assert_eq!(rows.borrow().len(), 3);
+        assert_eq!(rows.borrow()[2].key.text().as_str(), "bind");
+        add.emit_clicked();
+        assert_eq!(rows.borrow()[3].key.text().as_str(), "bind2");
+
+        let removed = rows.borrow()[2].clone();
+        removed.remove.emit_clicked();
+        assert_eq!(rows.borrow().len(), 3);
+        assert!(!rows.borrow().iter().any(|row| row.id == removed.id));
+
+        let list_record = Record {
+            value: "[ { modifier = [ \"SUPER\" ]; keys = [ \"a\" ]; } ]".to_string(),
+            spec: OptionSpec {
+                bind_key_field: Some("modifier".to_string()),
+                ..OptionSpec::default()
+            },
+            ..Record::default()
+        };
+        let list = build_keybinds(&list_record);
+        let Editor::Keybinds { rows, list, .. } = &list else {
+            panic!("expected keybinds");
+        };
+        assert!(*list);
+        assert_eq!(rows.borrow().len(), 1);
+        assert!(rows.borrow()[0].key_locked);
+        assert_eq!(rows.borrow()[0].key.text().as_str(), "");
+
+        let raw_record = Record {
+            value: "\"nope\"".to_string(),
+            ..Record::default()
+        };
+        assert!(matches!(build_keybinds(&raw_record), Editor::Raw { .. }));
+    }
+
+    #[test]
+    // INVENTORY: keybinds.1.7
     fn keeps_unknown_fields_out_of_the_known_set() {
         let schema = BindSchema::from_spec(&OptionSpec::default());
         let scan_row = scan::TableRowScan {

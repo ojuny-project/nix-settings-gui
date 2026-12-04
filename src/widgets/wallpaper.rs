@@ -1001,12 +1001,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.1.1
     fn default_dir_is_next_to_the_module_file() {
         let directory = wallpaper_dir(&spec(None), Path::new("/repo/modules/02-core"));
         assert_eq!(directory, PathBuf::from("/repo/modules/02-core/wallpapers"));
     }
 
     #[test]
+    // INVENTORY: wallpaper.1.2
     fn explicit_relative_dir_is_next_to_the_module_file() {
         let directory = wallpaper_dir(
             &spec(Some("../assets/wallpapers")),
@@ -1016,6 +1018,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.1.3
     fn explicit_absolute_dir_stays_absolute() {
         let directory = wallpaper_dir(&spec(Some("/srv/wallpapers")), Path::new("/repo"));
         assert_eq!(directory, PathBuf::from("/srv/wallpapers"));
@@ -1031,6 +1034,28 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.1.6
+    // INVENTORY: wallpaper.1.7
+    fn directory_images_sort_case_insensitively_and_skip_other_extensions() {
+        let root = std::env::temp_dir().join(format!("nsg-wallpaper-{}", std::process::id()));
+        let dir = root.join("wallpapers");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Zebra.PNG"), b"x").unwrap();
+        std::fs::write(dir.join("apple.JPG"), b"x").unwrap();
+        std::fs::write(dir.join("video.mp4"), b"x").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        let images = list_images(&dir, &root);
+        let names: Vec<&str> = images.iter().map(|image| image.name.as_str()).collect();
+        assert_eq!(names, ["apple.JPG", "Zebra.PNG"]);
+        assert!(is_image(Path::new("a.webp")));
+        assert!(is_image(Path::new("a.jpeg")));
+        assert!(!is_image(Path::new("a.gif")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: wallpaper.2.1
     fn null_value_selects_auto_themed() {
         let choice = initial_choice("null", Path::new("/repo/modules/02-core"));
         assert_eq!(choice, WallpaperChoice::Auto);
@@ -1039,6 +1064,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.7
     fn default_modifiers_are_unwrapped() {
         let auto = initial_choice("lib.mkDefault null", Path::new("/repo/modules/02-core"));
         assert_eq!(auto, WallpaperChoice::Auto);
@@ -1050,6 +1076,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.2
+    // INVENTORY: wallpaper.2.10
     fn preset_names_are_not_treated_as_paths() {
         let choice = initial_choice("stripes", Path::new("/repo/modules/02-core"));
         let WallpaperChoice::Preset(preset) = &choice else {
@@ -1077,6 +1105,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.4
     fn relative_value_resolves_to_an_absolute_apply_path() {
         let choice = initial_choice(
             "./wallpapers/everforest.png",
@@ -1097,6 +1126,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.3
     fn file_values_from_the_directory_keep_the_relative_literal() {
         let file = wallpaper_file(
             Path::new("/repo/modules/02-core"),
@@ -1107,6 +1137,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.9
     fn path_expressions_resolve_back_to_the_image_path() {
         let choice = initial_choice(
             "(./wallpapers + \"/my paper.png\")",
@@ -1123,6 +1154,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.8
     fn quoted_relative_paths_are_rewritten_as_path_expressions() {
         let choice = initial_choice(
             "\"./wallpapers/my paper.png\"",
@@ -1135,6 +1167,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.5
     fn preset_apply_literal_uses_the_themed_path() {
         let preset = WallpaperPresetChoice {
             name: "everforest".to_string(),
@@ -1155,6 +1188,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: wallpaper.2.6
     fn auto_apply_literal_uses_the_default_themed_path() {
         let ui = WallpaperUi {
             current: WallpaperChoice::Auto,
@@ -1166,5 +1200,142 @@ mod tests {
             ui.apply_literal(),
             "\"/nix/store/abc/user/builtin/everforest.png\""
         );
+    }
+
+    fn file_choice(absolute: &str) -> WallpaperChoice {
+        WallpaperChoice::File(WallpaperFile {
+            name: "wall.png".to_string(),
+            value: "./wallpapers/wall.png".to_string(),
+            absolute: PathBuf::from(absolute),
+        })
+    }
+
+    #[test]
+    // INVENTORY: wallpaper.1.8
+    fn preset_tiles_cannot_be_removed() {
+        let preset = WallpaperPresetChoice {
+            name: "stripes".to_string(),
+            label: "Stripes".to_string(),
+            path: PathBuf::from("/nix/store/abc/stripes.png"),
+        };
+        let preset_ui = WallpaperUi {
+            current: WallpaperChoice::Preset(preset),
+            tiles: Vec::new(),
+            default_path: None,
+        };
+        assert!(!preset_ui.can_remove(Path::new("/repo/wallpapers")));
+        let auto_ui = WallpaperUi {
+            current: WallpaperChoice::Auto,
+            tiles: Vec::new(),
+            default_path: None,
+        };
+        assert!(!auto_ui.can_remove(Path::new("/repo/wallpapers")));
+    }
+
+    #[test]
+    // INVENTORY: wallpaper.1.9
+    fn a_file_tile_can_be_removed_only_inside_the_wallpaper_dir() {
+        let dir = Path::new("/repo/wallpapers");
+        let inside = WallpaperUi {
+            current: file_choice("/repo/wallpapers/wall.png"),
+            tiles: Vec::new(),
+            default_path: None,
+        };
+        assert!(inside.can_remove(dir));
+        let outside = WallpaperUi {
+            current: file_choice("/tmp/wall.png"),
+            tiles: Vec::new(),
+            default_path: None,
+        };
+        assert!(!outside.can_remove(dir));
+    }
+
+    fn test_view(nullable: bool, dir: &Path) -> WallpaperView {
+        let actions = WallpaperActions {
+            add: std::rc::Rc::new(|_, _| Ok(PathBuf::from("/tmp/wall.png"))),
+            remove: std::rc::Rc::new(|_| Ok(())),
+        };
+        WallpaperView {
+            strip: gtk::Box::new(gtk::Orientation::Horizontal, 0),
+            scrolled: gtk::ScrolledWindow::builder().build(),
+            ui: std::rc::Rc::new(RefCell::new(WallpaperUi {
+                current: WallpaperChoice::Auto,
+                tiles: Vec::new(),
+                default_path: None,
+            })),
+            presets: std::rc::Rc::new(RefCell::new(Vec::new())),
+            fetch: std::rc::Rc::new(RefCell::new(PresetFetch::Skipped)),
+            module_dir: dir.to_path_buf(),
+            dir: dir.to_path_buf(),
+            remove: gtk::Button::new(),
+            status: gtk::Label::new(None::<&str>),
+            on_change: std::rc::Rc::new(RefCell::new(None)),
+            actions,
+            nullable,
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: wallpaper.1.4
+    fn preset_source_presets_are_listed_before_directory_images() {
+        if gtk::init().is_err() {
+            eprintln!("skipping wallpaper runtime check: no display");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("nsg-wallpaper-order-{}", std::process::id()));
+        let dir = root.join("wallpapers");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("custom.png"), b"x").unwrap();
+        let view = test_view(false, &dir);
+        view.presets.borrow_mut().push(WallpaperPresetChoice {
+            name: "stripes".to_string(),
+            label: "Stripes".to_string(),
+            path: dir.join("stripes.png"),
+        });
+        view.refresh();
+        let ui = view.ui.borrow();
+        let choices: Vec<&WallpaperChoice> = ui.tiles.iter().map(|tile| &tile.choice).collect();
+        assert!(matches!(choices[0], &WallpaperChoice::Preset(_)));
+        assert!(matches!(choices[1], &WallpaperChoice::File(_)));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: wallpaper.1.5
+    fn preset_option_reads_the_generated_themed_wallpaper_set() {
+        if gtk::init().is_err() {
+            eprintln!("skipping wallpaper runtime check: no display");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("nsg-wallpaper-set-{}", std::process::id()));
+        let dir = root.join("wallpapers");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let view = test_view(false, &dir);
+        view.set_presets(crate::metadata::WallpaperSet {
+            directory: dir.to_string_lossy().to_string(),
+            selected: "everforest".to_string(),
+            default_path: "/nix/store/abc/everforest.png".to_string(),
+            store_path: "/nix/store/abc".to_string(),
+            drv_path: "/nix/store/def.drv".to_string(),
+            presets: vec![crate::metadata::WallpaperPreset {
+                name: "everforest".to_string(),
+                label: "Everforest".to_string(),
+                path: "/nix/store/abc/everforest.png".to_string(),
+            }],
+            user: Vec::new(),
+            warning: String::new(),
+        });
+        assert_eq!(view.presets.borrow().len(), 1);
+        assert_eq!(view.presets.borrow()[0].name, "everforest");
+        assert_eq!(
+            view.ui.borrow().default_path.as_deref(),
+            Some("/nix/store/abc/everforest.png")
+        );
+        assert!(matches!(*view.fetch.borrow(), PresetFetch::Loaded));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

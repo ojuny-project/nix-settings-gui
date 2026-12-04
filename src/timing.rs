@@ -20,8 +20,19 @@ pub fn report(label: &str, start: Instant) {
 pub fn report_slow(label: &str, start: Instant, threshold: Duration) {
     if enabled() {
         let elapsed = start.elapsed();
-        if elapsed >= threshold {
-            eprintln!("[nsg-timing] {label}: {elapsed:?}");
-        }
+        report_slow_to(label, elapsed, threshold, &mut |line| eprintln!("{line}"));
+    }
+}
+
+/// Report an already measured duration through an injectable sink, so tests can
+/// observe the threshold decision without capturing the process stderr.
+pub fn report_slow_to(
+    label: &str,
+    elapsed: Duration,
+    threshold: Duration,
+    sink: &mut dyn FnMut(&str),
+) {
+    if elapsed >= threshold {
+        sink(&format!("[nsg-timing] {label}: {elapsed:?}"));
     }
 }

@@ -187,11 +187,7 @@ impl IconView {
                 };
                 match (view.actions.add)(&path, &view.dir) {
                     Ok(path) => {
-                        let absolute = normalize_path(&path);
-                        view.ui.borrow_mut().current = IconChoice::File {
-                            value: nix_path_literal(&relative_path(&view.module_dir, &absolute)),
-                            absolute,
-                        };
+                        view.ui.borrow_mut().current = chosen_choice(&view.module_dir, &path);
                         view.refresh();
                         view.fire();
                     }
@@ -199,6 +195,14 @@ impl IconView {
                 }
             },
         );
+    }
+}
+
+fn chosen_choice(module_dir: &Path, path: &Path) -> IconChoice {
+    let absolute = normalize_path(path);
+    IconChoice::File {
+        value: nix_path_literal(&relative_path(module_dir, &absolute)),
+        absolute,
     }
 }
 
@@ -315,5 +319,23 @@ mod tests {
             panic!("expected a file");
         };
         assert_eq!(value, "\"./icons/my icon.png\"");
+    }
+
+    // INVENTORY: table.3.3
+    #[test]
+    fn t_table_3_3_the_cell_stores_the_path_of_the() {
+        let choice = chosen_choice(
+            Path::new("/repo/modules/06-utility"),
+            Path::new("/repo/modules/06-utility/icons/chosen.png"),
+        );
+        let IconChoice::File { value, absolute } = &choice else {
+            panic!("expected a file");
+        };
+        assert_eq!(value, "./icons/chosen.png");
+        assert_eq!(choice.nix_value(), "./icons/chosen.png");
+        assert_eq!(
+            absolute,
+            &PathBuf::from("/repo/modules/06-utility/icons/chosen.png")
+        );
     }
 }

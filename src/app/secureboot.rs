@@ -110,19 +110,26 @@ pub(super) fn rebuild_hook(app: &Rc<App>) -> widgets::SecureBootRebuild {
     Rc::new(move || save::run_rebuild(&app))
 }
 
+fn terminal_requirement(has_terminal: bool) -> Result<(), &'static str> {
+    if has_terminal {
+        Ok(())
+    } else {
+        Err("Configure a terminal command so sudo can ask for a password")
+    }
+}
+
 fn run_privileged(app: &Rc<App>, commands: &[String]) -> Result<(), String> {
     if commands.is_empty() {
         return Ok(());
     }
-    if app.config.borrow().terminal_command.is_some() {
-        let script = commands
-            .iter()
-            .map(|command| format!("sudo {command}"))
-            .collect::<Vec<_>>()
-            .join(" && ");
-        return save::spawn_in_terminal(app, &script);
-    }
-    Err("Configure a terminal command so sudo can ask for a password".to_string())
+    let has_terminal = app.config.borrow().terminal_command.is_some();
+    terminal_requirement(has_terminal).map_err(str::to_string)?;
+    let script = commands
+        .iter()
+        .map(|command| format!("sudo {command}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    save::spawn_in_terminal(app, &script)
 }
 
 fn has_path(assignment: &scan::SiblingAssignment, path: &[&str]) -> bool {
@@ -170,17 +177,54 @@ fn list_span(text: &str) -> Option<(usize, usize, Vec<String>)> {
     Some((start, end, items))
 }
 
-fn write_config(app: &Rc<App>, record: &Record) -> Result<String, String> {
-    if record.path() != "boot.lanzaboote.enable" {
+fn write_target_guard(
+    path: &str,
+    file: &str,
+    root: &str,
+    uefi_present: bool,
+) -> Result<(), String> {
+    if path != "boot.lanzaboote.enable" {
         return Err("Attach the Secure Boot widget to boot.lanzaboote.enable".to_string());
     }
-    if !Path::new("/sys/firmware/efi").exists() {
+    if !uefi_present {
         return Err("Secure Boot requires a UEFI boot".to_string());
     }
-    let root = app.base.borrow().clone();
-    if !edit::editable(&record.file, &root) {
-        return Err(format!("{} is outside the configuration root", record.file));
+    if !edit::editable(file, root) {
+        return Err(format!("{file} is outside the configuration root"));
     }
+    Ok(())
+}
+
+fn toggle_edit(value: &str, file: &str, start: usize, end: usize) -> Option<PendingEdit> {
+    if crate::widgets::nix::truthy(value) {
+        return None;
+    }
+    Some(PendingEdit {
+        file: file.to_string(),
+        start,
+        end,
+        value: "true".to_string(),
+    })
+}
+
+fn lanzaboote_input() -> FlakeInput {
+    let mut input = FlakeInput::new("lanzaboote");
+    input.url = Some("github:nix-community/lanzaboote".to_string());
+    input
+        .follows
+        .insert("nixpkgs".to_string(), "nixpkgs".to_string());
+    input
+}
+
+fn write_config(app: &Rc<App>, record: &Record) -> Result<String, String> {
+    let root = app.base.borrow().clone();
+    let summary = write_config_at(record, &root, Path::new("/sys/firmware/efi").exists())?;
+    *app.secureboot_state.borrow_mut() = None;
+    Ok(summary)
+}
+
+fn write_config_at(record: &Record, root: &str, uefi_present: bool) -> Result<String, String> {
+    write_target_guard(&record.path(), &record.file, root, uefi_present)?;
     let text = std::fs::read_to_string(&record.file)
         .map_err(|error| format!("cannot read {}: {error}", record.file))?;
     let (siblings, insert_at) =
@@ -191,14 +235,13 @@ fn write_config(app: &Rc<App>, record: &Record) -> Result<String, String> {
     let mut block = Vec::new();
     let mut notes = Vec::new();
 
-    if !crate::widgets::nix::truthy(&record.value) {
-        replace(
-            &mut edits,
-            &record.file,
-            record.byte_start,
-            record.byte_end,
-            "true".to_string(),
-        );
+    if let Some(edit) = toggle_edit(
+        &record.value,
+        &record.file,
+        record.byte_start,
+        record.byte_end,
+    ) {
+        edits.push(edit);
         notes.push("enabled the attached toggle".to_string());
     }
 
@@ -308,17 +351,13 @@ fn write_config(app: &Rc<App>, record: &Record) -> Result<String, String> {
         );
     }
 
-    let flake = Path::new(&root).join("flake.nix");
+    let flake = Path::new(root).join("flake.nix");
     if flake.is_file() {
         let title = flake.display().to_string();
         match flake_inputs::load(&title) {
             Ok(document) => {
                 if document.input("lanzaboote").is_none() {
-                    let mut input = FlakeInput::new("lanzaboote");
-                    input.url = Some("github:nix-community/lanzaboote".to_string());
-                    input
-                        .follows
-                        .insert("nixpkgs".to_string(), "nixpkgs".to_string());
+                    let input = lanzaboote_input();
                     match document.edits_for_upsert(&input) {
                         Ok(mut input_edits) => edits.append(&mut input_edits),
                         Err(error) => notes.push(format!("flake input: {error}")),
@@ -334,8 +373,7 @@ fn write_config(app: &Rc<App>, record: &Record) -> Result<String, String> {
     if edits.is_empty() {
         return Ok("Secure Boot configuration is already up to date".to_string());
     }
-    let files = edit::apply(&edits, &root)?;
-    *app.secureboot_state.borrow_mut() = None;
+    let files = edit::apply(&edits, root)?;
     let mut summary = format!("Wrote Secure Boot configuration to {files} file(s).");
     if !notes.is_empty() {
         summary.push(' ');
@@ -430,6 +468,16 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: errors.4.5
+    fn t_errors_4_5_a_privileged_secure_boot_step_without_a() {
+        assert_eq!(
+            terminal_requirement(false),
+            Err("Configure a terminal command so sudo can ask for a password")
+        );
+        assert_eq!(terminal_requirement(true), Ok(()));
+    }
+
+    #[test]
     fn recognises_sibling_paths() {
         let assignment = scan::SiblingAssignment {
             segments: vec![
@@ -457,6 +505,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.6.9
     fn fills_missing_keys_in_an_existing_attrset() {
         let text = "{ config, lib, ... }:\n{\n  boot.lanzaboote.enable = false;\n  boot.lanzaboote = {\n    enable = true;\n  };\n}\n";
         let (start, end) = toggle_span(text);
@@ -482,5 +531,204 @@ mod tests {
         assert!(block
             .iter()
             .any(|line| line == "boot.lanzaboote.pkiBundle = \"/var/lib/sbctl\";"));
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.1
+    fn t_secureboot_6_1_the_write_path_refuses_a_record_not_on_lanzaboote() {
+        let error = write_target_guard("boot.loader.grub.enable", "/repo/cfg.nix", "/repo", true)
+            .unwrap_err();
+        assert!(error.contains("boot.lanzaboote.enable"), "{error}");
+        assert!(
+            write_target_guard("boot.lanzaboote.enable", "/repo/cfg.nix", "/repo", true).is_ok()
+        );
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.2
+    fn t_secureboot_6_2_the_write_path_refuses_a_machine_not_booted_in_uefi() {
+        let error = write_target_guard("boot.lanzaboote.enable", "/repo/cfg.nix", "/repo", false)
+            .unwrap_err();
+        assert_eq!(error, "Secure Boot requires a UEFI boot");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.3
+    fn t_secureboot_6_3_the_write_path_refuses_a_file_outside_the_root() {
+        let error = write_target_guard(
+            "boot.lanzaboote.enable",
+            "/etc/nixos/cfg.nix",
+            "/repo",
+            true,
+        )
+        .unwrap_err();
+        assert!(error.contains("outside the configuration root"), "{error}");
+        let error = write_target_guard(
+            "boot.lanzaboote.enable",
+            "/nix/store/x/cfg.nix",
+            "/repo",
+            true,
+        )
+        .unwrap_err();
+        assert!(error.contains("outside the configuration root"), "{error}");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.4
+    fn t_secureboot_6_4_a_false_toggle_is_switched_to_true() {
+        assert!(toggle_edit("true", "cfg.nix", 0, 4).is_none());
+        let edit = toggle_edit("false", "cfg.nix", 7, 12).unwrap();
+        assert_eq!(edit.value, "true");
+        assert_eq!(edit.file, "cfg.nix");
+        assert_eq!((edit.start, edit.end), (7, 12));
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.10
+    fn t_secureboot_6_10_the_lanzaboote_flake_input_follows_nixpkgs() {
+        let input = lanzaboote_input();
+        assert_eq!(input.name, "lanzaboote");
+        assert_eq!(
+            input.url.as_deref(),
+            Some("github:nix-community/lanzaboote")
+        );
+        assert_eq!(
+            input.follows.get("nixpkgs").map(String::as_str),
+            Some("nixpkgs")
+        );
+        let dir = std::env::temp_dir().join(format!("nsg-sb-input-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("flake.nix");
+        std::fs::write(
+            &file,
+            "{ inputs = { nixpkgs.url = \"github:NixOS/nixpkgs\"; }; outputs = { self, ... }: {}; }",
+        )
+        .unwrap();
+        let document = flake_inputs::load(file.to_str().unwrap()).unwrap();
+        let edits = document.edits_for_upsert(&input).unwrap();
+        let joined: String = edits.iter().map(|edit| edit.value.as_str()).collect();
+        assert!(joined.contains("lanzaboote"), "{joined}");
+        assert!(joined.contains("follows"), "{joined}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.11
+    fn t_secureboot_6_11_a_non_literal_list_needs_a_manual_note() {
+        assert!(list_span("moduleArgs").is_none());
+        assert!(list_span("with pkgs; someList").is_none());
+        assert!(list_span("[ a b ]").is_some());
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.13
+    fn t_secureboot_6_13_a_parse_failure_aborts_the_batch() {
+        assert!(list_span("{ not nix").is_none());
+        assert!(list_span("let broken = in [ ]").is_none());
+    }
+
+    fn config_fixture(name: &str, text: &str) -> (std::path::PathBuf, Record) {
+        let dir = std::env::temp_dir().join(format!("nsg-sb-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("configuration.nix");
+        std::fs::write(&file, text).unwrap();
+        let value = if text.contains("boot.lanzaboote.enable = false;") {
+            "false"
+        } else {
+            "true"
+        };
+        let start = text.find(value).unwrap();
+        let record = Record {
+            segments: vec![
+                "boot".to_string(),
+                "lanzaboote".to_string(),
+                "enable".to_string(),
+            ],
+            file: file.display().to_string(),
+            byte_start: start,
+            byte_end: start + value.len(),
+            value: value.to_string(),
+            ..Record::default()
+        };
+        (dir, record)
+    }
+
+    fn read_config(record: &Record) -> String {
+        std::fs::read_to_string(&record.file).unwrap()
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.5
+    fn t_secureboot_6_5_the_lanzaboote_import_is_appended_to_an() {
+        let text = "{ config, pkgs, ... }:\n{\n  imports = [ ./hardware.nix ];\n  boot.lanzaboote.enable = false;\n}\n";
+        let (dir, record) = config_fixture("imports", text);
+        write_config_at(&record, dir.to_str().unwrap(), true).unwrap();
+        let written = read_config(&record);
+        assert!(
+            written.contains("inputs.lanzaboote.nixosModules.lanzaboote"),
+            "{written}"
+        );
+        assert!(written.contains("./hardware.nix"), "{written}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.6
+    fn t_secureboot_6_6_without_an_imports_list_the_import() {
+        let text = "{ config, pkgs, ... }:\n{\n  boot.lanzaboote.enable = false;\n}\n";
+        let (dir, record) = config_fixture("no-imports", text);
+        write_config_at(&record, dir.to_str().unwrap(), true).unwrap();
+        let written = read_config(&record);
+        assert!(written.contains("imports ="), "{written}");
+        assert!(
+            written.contains("inputs.lanzaboote.nixosModules.lanzaboote"),
+            "{written}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.7
+    fn t_secureboot_6_7_pkgs_sbctl_is_appended_to_environment_systempackages() {
+        let text = "{ config, pkgs, ... }:\n{\n  environment.systemPackages = [ pkgs.git ];\n  boot.lanzaboote.enable = false;\n}\n";
+        let (dir, record) = config_fixture("packages", text);
+        write_config_at(&record, dir.to_str().unwrap(), true).unwrap();
+        let written = read_config(&record);
+        assert!(written.contains("pkgs.sbctl"), "{written}");
+        assert!(written.contains("pkgs.git"), "{written}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.8
+    fn t_secureboot_6_8_both_bootloader_assignments_are_rewritten_to_the() {
+        let text = "{ config, pkgs, ... }:\n{\n  boot.loader.systemd-boot.enable = true;\n  boot.loader.grub.enable = true;\n  boot.lanzaboote.enable = false;\n}\n";
+        let (dir, record) = config_fixture("bootloaders", text);
+        write_config_at(&record, dir.to_str().unwrap(), true).unwrap();
+        let written = read_config(&record);
+        let off = secureboot::BOOTLOADER_OFF;
+        assert!(
+            written.contains(&format!("boot.loader.systemd-boot.enable = {off};")),
+            "{written}"
+        );
+        assert!(
+            written.contains(&format!("boot.loader.grub.enable = {off};")),
+            "{written}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: secureboot.6.12
+    fn t_secureboot_6_12_a_run_with_nothing_to_change_reports() {
+        let text = format!(
+            "{{ config, pkgs, ... }}:\n{{\n  imports = [ inputs.lanzaboote.nixosModules.lanzaboote ];\n  environment.systemPackages = [ pkgs.sbctl ];\n  boot.loader.systemd-boot.enable = {};\n  boot.loader.grub.enable = {};\n  boot.lanzaboote.enable = true;\n  boot.lanzaboote.pkiBundle = \"/var/lib/sbctl\";\n}}\n",
+            secureboot::BOOTLOADER_OFF,
+            secureboot::BOOTLOADER_OFF
+        );
+        let (dir, record) = config_fixture("up-to-date", &text);
+        let summary = write_config_at(&record, dir.to_str().unwrap(), true).unwrap();
+        assert_eq!(summary, "Secure Boot configuration is already up to date");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

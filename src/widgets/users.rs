@@ -589,6 +589,14 @@ pub(crate) fn is_valid_admin(user: &UserFields) -> bool {
         && password_is_set(&user.password)
 }
 
+fn can_remove_user(users: &[UserFields], index: usize) -> bool {
+    let valid_admins = users.iter().filter(|user| is_valid_admin(user)).count();
+    users.len() > 1
+        && users
+            .get(index)
+            .is_some_and(|user| !is_valid_admin(user) || valid_admins > 1)
+}
+
 fn valid_account_name(name: &str) -> bool {
     let mut characters = name.chars();
     match characters.next() {
@@ -1022,11 +1030,9 @@ fn refresh_user_state(rows: &Rc<RefCell<Vec<UserRow>>>, status: &gtk::Label) {
     status.set_text(error.as_deref().unwrap_or(""));
     status.set_visible(error.is_some());
 
-    let valid_admins = users.iter().filter(|user| is_valid_admin(user)).count();
-    let can_remove_any = users.len() > 1;
     let rows = rows.borrow();
-    for (row, user) in rows.iter().zip(users.iter()) {
-        let can_remove = can_remove_any && (!is_valid_admin(user) || valid_admins > 1);
+    for (index, row) in rows.iter().enumerate() {
+        let can_remove = can_remove_user(&users, index);
         row.remove.set_sensitive(can_remove);
         row.remove.set_tooltip_text(Some(if can_remove {
             "Remove user"
@@ -1070,6 +1076,9 @@ mod tests {
     }"#;
 
     #[test]
+    // INVENTORY: users.1.1
+    // INVENTORY: users.1.2
+    // INVENTORY: users.1.5
     fn scans_user_fields_and_extras() {
         let users = scan_users(SAMPLE);
         assert_eq!(users.len(), 2);
@@ -1086,6 +1095,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.1.6
     fn serializes_and_rescans_the_same_accounts() {
         let users = scan_users(SAMPLE);
         let nix = serialize_users(&users);
@@ -1106,6 +1116,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.2.9
+    // INVENTORY: users.2.11
     fn validation_requires_a_normal_sudo_user_with_a_password() {
         let missing_admin = vec![UserFields {
             name: "alice".into(),
@@ -1126,6 +1138,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.2.1
+    // INVENTORY: users.2.4
     fn validation_rejects_empty_and_duplicate_accounts() {
         assert!(validation_error(&[]).is_some());
         let duplicate = vec![
@@ -1155,7 +1169,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.2.2
+    // INVENTORY: users.2.3
+    // INVENTORY: users.2.5
     fn validation_rejects_invalid_names_and_groups() {
+        let mut user = admin("alice");
+        user.name = "".into();
+        assert!(validation_error(&[user]).is_some());
+
         let mut user = admin("alice");
         user.name = "bad name".into();
         assert!(validation_error(&[user]).is_some());
@@ -1170,6 +1191,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.2.6
+    // INVENTORY: users.2.7
     fn validation_rejects_invalid_and_duplicate_uids() {
         let mut user = admin("alice");
         user.uid = "1000".into();
@@ -1193,6 +1216,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.2.8
     fn validation_rejects_invalid_shell_expressions() {
         let mut user = admin("alice");
         user.shell = "pkgs.zsh".into();
@@ -1214,6 +1238,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.1.7
+    // INVENTORY: users.4.4
+    // INVENTORY: users.4.5
     fn scans_home_block_and_derives_identity_fields() {
         let entries = scan_home_block(
             r#"{
@@ -1292,6 +1319,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.4.1
     fn loads_home_manager_block_from_the_sibling_assignment() {
         let text = r#"{ ... }: {
   config = {
@@ -1316,6 +1344,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: users.4.2
     fn loads_dotted_home_manager_assignments() {
         let text = r#"{ ... }: {
   config = {
@@ -1330,5 +1359,171 @@ mod tests {
         assert_eq!(home.entry("user").state_version, "25.05");
         assert!(matches!(home.spans, HomeSpans::Dotted { .. }));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    // INVENTORY: users.2.10
+    fn remove_is_disabled_when_it_would_break_the_administrator_invariant() {
+        let only_admin = vec![admin("alice")];
+        assert!(!can_remove_user(&only_admin, 0));
+
+        let two_admins = vec![admin("alice"), admin("bob")];
+        assert!(can_remove_user(&two_admins, 0));
+        assert!(can_remove_user(&two_admins, 1));
+
+        let admin_and_user = vec![
+            admin("alice"),
+            UserFields {
+                name: "bob".into(),
+                ..UserFields::default()
+            },
+        ];
+        assert!(!can_remove_user(&admin_and_user, 0));
+        assert!(can_remove_user(&admin_and_user, 1));
+    }
+
+    fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(label) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(found) = find_button(&current, label) {
+                return Some(found);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+
+    const TWO_USERS: &str = r#"{
+        alice = {
+            isNormalUser = true;
+            hashedPassword = "$6$hash";
+            extraGroups = [ "wheel" ];
+        };
+        bob = {
+            isNormalUser = true;
+        };
+    }"#;
+
+    fn users_record(home_manager: bool) -> Record {
+        Record {
+            value: TWO_USERS.to_string(),
+            spec: OptionSpec {
+                home_manager,
+                ..OptionSpec::default()
+            },
+            ..Record::default()
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: users.1.3
+    // INVENTORY: users.1.4
+    fn add_appends_a_unique_account_and_remove_drops_a_row() {
+        if gtk::init().is_err() {
+            eprintln!("skipping users runtime check: no display");
+            return;
+        }
+        let record = users_record(false);
+        let editor = build_users(&record, &BuildContext::default());
+        let Editor::Users { root, rows, .. } = editor else {
+            panic!("users editor expected");
+        };
+        assert_eq!(rows.borrow().len(), 2);
+        let add = find_button(&root.clone().upcast::<gtk::Widget>(), "Add user").expect("add");
+        add.emit_by_name::<()>("clicked", &[]);
+        assert_eq!(rows.borrow().len(), 3);
+        assert_eq!(rows.borrow()[2].key.text(), "user");
+        add.emit_by_name::<()>("clicked", &[]);
+        assert_eq!(rows.borrow()[3].key.text(), "user2");
+
+        rows.borrow()[1].remove.emit_by_name::<()>("clicked", &[]);
+        assert_eq!(rows.borrow().len(), 3);
+        assert_eq!(rows.borrow()[1].key.text(), "user");
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: users.4.3
+    fn renames_additions_and_removals_sync_the_sibling_keys() {
+        if gtk::init().is_err() {
+            eprintln!("skipping users runtime check: no display");
+            return;
+        }
+        let text = r#"{ ... }: {
+  config = {
+    /* @option widget = "users"; label = "Accounts"; homeManager = true; */
+    users.users = { alice = { isNormalUser = true; home.stateVersion = "25.05"; }; };
+    home-manager.users = {
+      alice = { home.stateVersion = "25.05"; imports = [ ./alice.nix ]; };
+    };
+  };
+}
+"#;
+        let (dir, record) = home_record(text);
+        let editor = build_users(&record, &BuildContext::default());
+        let Editor::Users {
+            ref root, ref rows, ..
+        } = editor
+        else {
+            panic!("users editor expected");
+        };
+        rows.borrow()[0].key.set_text("carol");
+        let edits = users_edits(&editor, &record);
+        assert!(
+            edits
+                .iter()
+                .any(|edit| edit.value.contains("carol = {")
+                    && edit.value.contains("home.stateVersion")),
+            "{edits:?}"
+        );
+
+        let add = find_button(&root.clone().upcast::<gtk::Widget>(), "Add user").expect("add");
+        add.emit_by_name::<()>("clicked", &[]);
+        let edits = users_edits(&editor, &record);
+        assert!(
+            edits
+                .iter()
+                .any(|edit| edit.value.contains("user = {")
+                    && edit.value.contains("home.stateVersion")),
+            "{edits:?}"
+        );
+
+        rows.borrow()[1].remove.emit_by_name::<()>("clicked", &[]);
+        let edits = users_edits(&editor, &record);
+        assert!(
+            edits.iter().all(|edit| !edit.value.contains("user = {")),
+            "{edits:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: users.4.6
+    fn with_home_manager_false_the_sibling_block_is_left_untouched() {
+        if gtk::init().is_err() {
+            eprintln!("skipping users runtime check: no display");
+            return;
+        }
+        let record = users_record(false);
+        let editor = build_users(&record, &BuildContext::default());
+        let Editor::Users { ref rows, .. } = editor else {
+            panic!("users editor expected");
+        };
+        rows.borrow()[0].key.set_text("carol");
+        let edits = users_edits(&editor, &record);
+        assert!(!edits.is_empty());
+        assert!(
+            edits
+                .iter()
+                .all(|edit| !edit.value.contains("home-manager")),
+            "{edits:?}"
+        );
     }
 }

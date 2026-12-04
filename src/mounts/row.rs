@@ -135,6 +135,8 @@ mod tests {
     }"#;
 
     #[test]
+    // INVENTORY: mounts.1.1
+    // INVENTORY: mounts.1.8
     fn scans_a_mountpoint_row() {
         let rows = scan_file_systems(SAMPLE);
         assert_eq!(rows.len(), 1);

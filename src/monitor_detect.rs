@@ -144,6 +144,7 @@ mod tests {
     ));
 
     #[test]
+    // INVENTORY: monitors.4.1
     fn parses_json_heads_and_modes() {
         let monitors = parse_wlr_randr_json(JSON_FIXTURE).unwrap();
         assert_eq!(monitors.len(), 2);
@@ -160,6 +161,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.4.2
     fn parses_plain_text_heads_and_modes() {
         let monitors = parse_wlr_randr(TEXT_FIXTURE);
         assert_eq!(monitors.len(), 2);
@@ -216,6 +218,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.4.3
     fn detect_reports_unavailable_when_binary_missing() {
         let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("nsg-empty-{}", std::process::id()));

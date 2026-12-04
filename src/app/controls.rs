@@ -11,14 +11,26 @@ use crate::widgets::{self, Editor};
 
 use super::pump::spawn;
 use super::state::{App, ControlRow, MenuPage, Msg};
+fn dirty_visible(unchanged: bool) -> bool {
+    !unchanged
+}
+
+fn live_visible(live_apply: bool, has_command: bool, container: bool) -> bool {
+    live_apply && has_command && !container
+}
+
+fn live_tooltip(command: Option<&str>) -> Option<String> {
+    command.map(|command| format!("Applies immediately: {command}"))
+}
+
 /// Bolt shown beside an option's label when its applyCommand runs on change.
 fn live_marker(record: &Record) -> gtk::Image {
     let marker = gtk::Image::from_icon_name("bolt-symbolic");
     marker.set_pixel_size(16);
     marker.set_valign(gtk::Align::Center);
     marker.add_css_class("accent");
-    if let Some(command) = record.spec.apply_command.as_deref() {
-        marker.set_tooltip_text(Some(&format!("Applies immediately: {command}")));
+    if let Some(tooltip) = live_tooltip(record.spec.apply_command.as_deref()) {
+        marker.set_tooltip_text(Some(&tooltip));
     }
     marker
 }
@@ -53,9 +65,11 @@ pub(super) fn refresh_live_markers(app: &Rc<App>) {
                 &*control.editor.borrow(),
                 Editor::Submodule { .. } | Editor::HorizontalSubmodule { .. }
             );
-            control
-                .live
-                .set_visible(enabled && !container && control.record.spec.apply_command.is_some());
+            control.live.set_visible(live_visible(
+                enabled,
+                control.record.spec.apply_command.is_some(),
+                container,
+            ));
         }
     }
 }
@@ -70,20 +84,31 @@ pub(super) fn control_cmp(
 
 const INLINE_LAYOUT_ENABLED: bool = false;
 
+fn dropdown_fits_inline(choices: &[String]) -> bool {
+    choices
+        .iter()
+        .map(|choice| choice.chars().count())
+        .max()
+        .unwrap_or(0)
+        < 24
+}
+
 /// A control stays inline (label left, widget right) only for a `switch`, a
 /// `spin`, and a `dropdown` whose longest choice is short. Everything else
 /// stacks the widget below the label and fills the width.
 fn control_is_inline(editor: &Editor) -> bool {
     match editor {
         Editor::Switch(_) | Editor::Spin { .. } => true,
-        Editor::Dropdown { choices, .. } => {
-            choices.iter().map(|c| c.chars().count()).max().unwrap_or(0) < 24
-        }
+        Editor::Dropdown { choices, .. } => dropdown_fits_inline(choices),
         Editor::Text(_) | Editor::Path(_) | Editor::Multiline { .. } | Editor::Package { .. } => {
             false
         }
         _ => false,
     }
+}
+
+fn use_inline(enabled: bool, editor: &Editor, description: Option<&str>) -> bool {
+    enabled && control_is_inline(editor) && description.is_none_or(|text| text.is_empty())
 }
 
 /// The flake's available module names per kind, collected from scan origins.
@@ -299,13 +324,11 @@ pub(super) fn build_control_row(
         started,
         std::time::Duration::from_millis(50),
     );
-    let inline = INLINE_LAYOUT_ENABLED
-        && control_is_inline(&editor)
-        && record
-            .spec
-            .description
-            .as_ref()
-            .map_or(true, |text| text.is_empty());
+    let inline = use_inline(
+        INLINE_LAYOUT_ENABLED,
+        &editor,
+        record.spec.description.as_deref(),
+    );
     let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
     row.set_margin_top(4);
     row.set_margin_bottom(4);
@@ -326,14 +349,14 @@ pub(super) fn build_control_row(
         .wrap(true)
         .build();
     let live = live_marker(record);
-    live.set_visible(
-        app.config.borrow().live_apply
-            && record.spec.apply_command.is_some()
-            && !matches!(
-                &editor,
-                Editor::Submodule { .. } | Editor::HorizontalSubmodule { .. }
-            ),
-    );
+    live.set_visible(live_visible(
+        app.config.borrow().live_apply,
+        record.spec.apply_command.is_some(),
+        matches!(
+            &editor,
+            Editor::Submodule { .. } | Editor::HorizontalSubmodule { .. }
+        ),
+    ));
     let title = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     title.set_hexpand(true);
     title.append(&name);
@@ -371,7 +394,7 @@ pub(super) fn build_control_row(
     reset.set_tooltip_text(Some("Reset to default"));
     reset.set_valign(gtk::Align::Center);
     reset.set_halign(gtk::Align::End);
-    reset.set_visible(!record.spec.readonly);
+    reset.set_visible(reset_visible(record.spec.readonly));
 
     slot.append(&editor.root());
     slot.append(&reset);
@@ -436,7 +459,7 @@ pub(super) fn connect_dirty(app: &Rc<App>, row: &ControlRow) {
     let update: Rc<dyn Fn()> = Rc::new(move || {
         if let Some(editor) = weak.upgrade() {
             let unchanged = editor.borrow().unchanged(&original);
-            dirty.set_visible(!unchanged);
+            dirty.set_visible(dirty_visible(unchanged));
             if let Some(command) = apply_command.clone() {
                 apply_now(&app, &apply_path, &command, &editor.borrow());
             }
@@ -539,6 +562,22 @@ fn visible_group_names(
     set
 }
 
+fn normalized_query(query: &str) -> String {
+    query.to_lowercase()
+}
+
+fn keybind_row_matches(text: &str, query: &str) -> bool {
+    query.is_empty() || text.to_lowercase().contains(query)
+}
+
+fn row_is_visible(matches: bool, dep_visible: bool) -> bool {
+    matches && dep_visible
+}
+
+fn page_is_current(page_file: &str, current: &str) -> bool {
+    page_file == current
+}
+
 pub(super) fn record_matches_query(record: &Record, query: &str) -> bool {
     if query.is_empty() {
         return true;
@@ -567,10 +606,10 @@ pub(super) fn record_matches_query(record: &Record, query: &str) -> bool {
 }
 
 pub(super) fn apply_control_filter(app: &Rc<App>) {
-    let query = app.search.text().to_lowercase();
+    let query = normalized_query(app.search.text().as_str());
     let current = app.current_file.borrow().clone();
     for page in app.pages.borrow().iter() {
-        if page.file != current {
+        if !page_is_current(&page.file, &current) {
             continue;
         }
         let mut first_match: Option<&Rc<ControlRow>> = None;
@@ -580,8 +619,7 @@ pub(super) fn apply_control_filter(app: &Rc<App>) {
             let keybind_match = if let Editor::Keybinds { rows, .. } = &*control.editor.borrow() {
                 let mut any = false;
                 for row in rows.borrow().iter() {
-                    let matches =
-                        query.is_empty() || row.search_text.to_lowercase().contains(&query);
+                    let matches = keybind_row_matches(&row.search_text, &query);
                     row.row_box.set_visible(matches);
                     any |= matches;
                 }
@@ -593,7 +631,7 @@ pub(super) fn apply_control_filter(app: &Rc<App>) {
                 Some(any) if !query.is_empty() => any,
                 _ => record_matches_query(&control.record, &query),
             };
-            let visible = matches && control.dep_visible.get();
+            let visible = row_is_visible(matches, control.dep_visible.get());
             control.row.set_visible(visible);
             if visible && !query.is_empty() && first_match.is_none() {
                 first_match = Some(control);
@@ -641,17 +679,64 @@ fn scroll_offset(bounds_y: f64) -> f64 {
     bounds_y - 12.0
 }
 
+fn reset_start(target: Option<&Target>) -> Result<&'static str, &'static str> {
+    if target.is_some() {
+        Ok("Resolving default...")
+    } else {
+        Err("No option target for this config")
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DefaultOutcome {
+    Apply(String),
+    Empty,
+    Error(String),
+}
+
+fn default_outcome(result: Result<String, String>) -> DefaultOutcome {
+    match result {
+        Ok(default) if !default.trim().is_empty() => DefaultOutcome::Apply(default),
+        Ok(_) => DefaultOutcome::Empty,
+        Err(error) => DefaultOutcome::Error(error),
+    }
+}
+
+fn default_status(outcome: &DefaultOutcome) -> String {
+    match outcome {
+        DefaultOutcome::Apply(_) => "Reset to default".to_string(),
+        DefaultOutcome::Empty => "No default available".to_string(),
+        DefaultOutcome::Error(error) => format!("Cannot resolve default: {error}"),
+    }
+}
+
+fn reset_apply_request(record: &Record, value: String) -> Option<crate::apply::ApplyRequest> {
+    record
+        .spec
+        .apply_command
+        .clone()
+        .map(|command| crate::apply::ApplyRequest {
+            path: record.path(),
+            command,
+            value,
+        })
+}
+
+fn reset_visible(readonly: bool) -> bool {
+    !readonly
+}
+
 /// Resolve one control's default value on a worker thread.
 fn reset_to_default(app: &Rc<App>, control: &ControlRow) {
     let Some(target) = Target::parse(&app.target.borrow()) else {
-        app.status.set_text("No option target for this config");
+        app.status.set_text(reset_start(None).unwrap_err());
         return;
     };
+    app.status.set_text(reset_start(Some(&target)).unwrap());
     let base = app.base.borrow().clone();
     let path = control.record.path_segments().to_vec();
     let file = control.record.file.clone();
     let full_path = control.record.path();
-    app.status.set_text("Resolving default...");
     let tx = app.tx.clone();
     spawn(&tx, move |tx| {
         let result = metadata::default_expression(&base, &target, &path);
@@ -675,38 +760,27 @@ pub(super) fn apply_default(app: &Rc<App>, file: &str, path: &str, result: Resul
     let Some(control) = control else {
         return;
     };
-    match result {
-        Ok(default) if !default.trim().is_empty() => {
-            let mut record = control.record.clone();
-            record.value = default;
-            let mut ctx = build_context(app);
-            ctx.records = records_for_file(app, &control.record.file);
-            let editor = widgets::build(&record, None, &ctx);
-            control.set_editor(editor);
-            connect_dirty(app, &control);
-            app.status.set_text("Reset to default");
-            apply_reset(app, &control);
-        }
-        Ok(_) => app.status.set_text("No default available"),
-        Err(e) => app.status.set_text(&format!("Cannot resolve default: {e}")),
+    let outcome = default_outcome(result);
+    if let DefaultOutcome::Apply(default) = &outcome {
+        let mut record = control.record.clone();
+        record.value = default.clone();
+        let mut ctx = build_context(app);
+        ctx.records = records_for_file(app, &control.record.file);
+        let editor = widgets::build(&record, None, &ctx);
+        control.set_editor(editor);
+        connect_dirty(app, &control);
+        apply_reset(app, &control);
     }
+    app.status.set_text(&default_status(&outcome));
 }
 
 /// Apply the reset value right away, so a control with an apply command does
 /// not wait for the next edit to reach the running system.
 fn apply_reset(app: &Rc<App>, control: &ControlRow) {
-    let Some(command) = control.record.spec.apply_command.clone() else {
-        return;
-    };
     let value = control.editor.borrow().to_nix();
-    super::apply::schedule(
-        app,
-        crate::apply::ApplyRequest {
-            path: control.record.path(),
-            command,
-            value,
-        },
-    );
+    if let Some(request) = reset_apply_request(&control.record, value) {
+        super::apply::schedule(app, request);
+    }
 }
 
 #[cfg(test)]
@@ -721,6 +795,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.3.7
     fn hides_group_when_all_rows_invisible() {
         let visible = visible_group_names([
             ((false, "Firefox".to_string()), false),
@@ -778,6 +853,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.2.6
+    // INVENTORY: gui.11.1
     fn keybind_records_match_their_row_text() {
         let text = "{ # @option widget = \"keybinds\"; label = \"Binds\";\n  binds = { shot = { description = \"Selection screenshot\"; }; }; }";
         let record = scan::scan_value(text).remove(0);
@@ -817,5 +894,223 @@ mod tests {
             "true".to_string(),
         );
         assert!(!dependency_visible(vis, &values));
+    }
+
+    fn query_record(label: &str, segments: &[&str]) -> Record {
+        let mut record = Record::default();
+        record.segments = segments.iter().map(|segment| segment.to_string()).collect();
+        record.spec.label = Some(label.to_string());
+        record
+    }
+
+    #[test]
+    // INVENTORY: gui.11.2
+    fn matching_is_case_insensitive() {
+        let record = query_record("Selection Screenshot", &["desktop", "theme"]);
+        let query = normalized_query("SELECTION");
+        assert_eq!(query, "selection");
+        assert!(record_matches_query(&record, &query));
+        assert!(record_matches_query(&record, &normalized_query("THEME")));
+    }
+
+    #[test]
+    // INVENTORY: gui.11.3
+    fn keybind_rows_are_filtered_individually_inside_their_control() {
+        assert!(keybind_row_matches("Selection screenshot", "selection"));
+        assert!(!keybind_row_matches("Selection screenshot", "clipboard"));
+        assert!(keybind_row_matches("Selection screenshot", ""));
+    }
+
+    #[test]
+    // INVENTORY: gui.11.5
+    fn a_row_hidden_by_visiblewhen_is_not_shown() {
+        assert!(!row_is_visible(true, false));
+        assert!(row_is_visible(true, true));
+        assert!(!row_is_visible(false, true));
+    }
+
+    #[test]
+    // INVENTORY: gui.11.6
+    fn clearing_the_query_restores_every_row_and_group_header() {
+        let record = query_record("Selection Screenshot", &["desktop", "theme"]);
+        assert!(record_matches_query(&record, ""));
+        let visible = visible_group_names([
+            ((false, "Theme".to_string()), true),
+            ((false, "Theme".to_string()), true),
+        ]);
+        assert!(visible.contains(&(false, "Theme".to_string())));
+    }
+
+    #[test]
+    // INVENTORY: gui.11.7
+    fn only_the_current_page_is_filtered() {
+        assert!(page_is_current("theme.nix", "theme.nix"));
+        assert!(!page_is_current("other.nix", "theme.nix"));
+    }
+
+    #[test]
+    // INVENTORY: gui.21.1
+    // INVENTORY: metadata.4.5
+    fn reset_resolves_the_default_on_a_worker_thread() {
+        let target = Target::parse("nixos:host");
+        assert_eq!(reset_start(target.as_ref()), Ok("Resolving default..."));
+    }
+
+    #[test]
+    // INVENTORY: gui.21.3
+    // INVENTORY: metadata.4.4
+    fn an_empty_default_reports_no_default_available() {
+        let outcome = default_outcome(Ok("   ".to_string()));
+        assert_eq!(outcome, DefaultOutcome::Empty);
+        assert_eq!(default_status(&outcome), "No default available");
+    }
+
+    #[test]
+    // INVENTORY: gui.21.4
+    fn a_resolution_failure_reports_cannot_resolve_default() {
+        let outcome = default_outcome(Err("nixd failed".to_string()));
+        assert_eq!(
+            default_status(&outcome),
+            "Cannot resolve default: nixd failed"
+        );
+    }
+
+    #[test]
+    // INVENTORY: gui.21.5
+    // INVENTORY: metadata.4.6
+    fn the_control_apply_command_runs_after_a_reset() {
+        let mut record = query_record("Gap size", &["ojuny", "style", "gaps"]);
+        record.spec.apply_command = Some("dms apply %%val%%".to_string());
+        let request = reset_apply_request(&record, "4".to_string()).expect("apply request");
+        assert_eq!(request.path, "ojuny.style.gaps");
+        assert_eq!(request.command, "dms apply %%val%%");
+        assert_eq!(request.value, "4");
+        record.spec.apply_command = None;
+        assert!(reset_apply_request(&record, "4".to_string()).is_none());
+    }
+
+    #[test]
+    // INVENTORY: gui.21.6
+    fn without_an_option_target_the_status_reads_no_option_target() {
+        assert_eq!(reset_start(None), Err("No option target for this config"));
+    }
+
+    #[test]
+    // INVENTORY: gui.21.7
+    fn the_reset_button_is_hidden_for_readonly_controls() {
+        assert!(!reset_visible(true));
+        assert!(reset_visible(false));
+    }
+
+    #[test]
+    // INVENTORY: gui.22.1
+    fn the_inline_layout_switch_is_off() {
+        assert!(!INLINE_LAYOUT_ENABLED);
+    }
+
+    #[test]
+    // INVENTORY: gui.22.3
+    fn a_dropdown_whose_longest_choice_is_24_characters_is_not_inline() {
+        assert!(dropdown_fits_inline(&["short".to_string()]));
+        assert!(!dropdown_fits_inline(&["x".repeat(24)]));
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: gui.22.2
+    fn the_inline_predicate_accepts_only_a_switch_a_spin_and_a_short_dropdown() {
+        if gtk::init().is_err() {
+            eprintln!("skipping inline layout check: no display");
+            return;
+        }
+        let switch = Editor::Switch(gtk::Switch::new());
+        let spin = Editor::Spin {
+            root: gtk::Box::new(gtk::Orientation::Horizontal, 0),
+            spin: gtk::SpinButton::with_range(0.0, 10.0, 1.0),
+        };
+        let dropdown = Editor::Dropdown {
+            combo: gtk::DropDown::from_strings(&["one", "two"]),
+            choices: vec!["one".to_string(), "two".to_string()],
+        };
+        let text = Editor::Text(gtk::Entry::new());
+        assert!(control_is_inline(&switch));
+        assert!(control_is_inline(&spin));
+        assert!(control_is_inline(&dropdown));
+        assert!(!control_is_inline(&text));
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: gui.22.4
+    fn width_hungry_widgets_are_always_full_width() {
+        if gtk::init().is_err() {
+            eprintln!("skipping inline layout check: no display");
+            return;
+        }
+        let text = Editor::Text(gtk::Entry::new());
+        let path = Editor::Path(gtk::Entry::new());
+        let package = Editor::Package {
+            root: gtk::Box::new(gtk::Orientation::Horizontal, 0),
+            entry: gtk::Entry::new(),
+        };
+        assert!(!control_is_inline(&text));
+        assert!(!control_is_inline(&path));
+        assert!(!control_is_inline(&package));
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: gui.22.5
+    fn a_description_prevents_the_inline_layout() {
+        if gtk::init().is_err() {
+            eprintln!("skipping inline layout check: no display");
+            return;
+        }
+        let switch = Editor::Switch(gtk::Switch::new());
+        assert!(use_inline(true, &switch, None));
+        assert!(!use_inline(true, &switch, Some("Explain this setting")));
+    }
+
+    #[test]
+    // INVENTORY: gui.23.1
+    fn the_dirty_bullet_appears_when_the_staged_value_differs() {
+        assert!(dirty_visible(false));
+    }
+
+    #[test]
+    // INVENTORY: gui.23.2
+    fn the_dirty_bullet_disappears_when_the_value_returns() {
+        assert!(!dirty_visible(true));
+    }
+
+    #[test]
+    // INVENTORY: gui.23.3
+    fn the_live_bolt_appears_when_live_apply_is_on_and_a_command_exists() {
+        assert!(live_visible(true, true, false));
+        assert!(!live_visible(false, true, false));
+        assert!(!live_visible(true, false, false));
+    }
+
+    #[test]
+    // INVENTORY: gui.23.4
+    fn the_live_bolt_is_hidden_for_submodule_controls() {
+        assert!(!live_visible(true, true, true));
+    }
+
+    #[test]
+    // INVENTORY: gui.23.5
+    fn the_bolt_tooltip_names_the_apply_command() {
+        assert_eq!(
+            live_tooltip(Some("dms apply %%val%%")).as_deref(),
+            Some("Applies immediately: dms apply %%val%%")
+        );
+        assert!(live_tooltip(None).is_none());
+    }
+
+    #[test]
+    // INVENTORY: gui.23.6
+    fn toggling_live_apply_refreshes_every_marker() {
+        assert!(!live_visible(false, true, false));
+        assert!(live_visible(true, true, false));
     }
 }

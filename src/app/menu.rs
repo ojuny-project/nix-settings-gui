@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 
-use crate::model::MenuModel;
+use crate::dsl::SnippetSpec;
+use crate::model::{InsertMarker, MenuModel};
 
 use super::controls::{build_context, build_control_row, control_cmp, evaluate_dependencies};
 use super::dialogs::{open_add_option, open_snippet_dialog};
@@ -88,6 +89,26 @@ fn pattern_matches_inputs(pattern: &regex::Regex) -> bool {
     pattern.is_match(super::inputs::INPUTS_LABEL)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PageTarget {
+    Inputs,
+    Menu(String),
+    Keep,
+}
+
+/// Decide where a `--page` pattern goes without touching the window.
+fn page_target(matches_inputs: bool, menu: Option<String>, page_open: bool) -> PageTarget {
+    if matches_inputs {
+        PageTarget::Inputs
+    } else if let Some(file) = menu {
+        PageTarget::Menu(file)
+    } else if page_open {
+        PageTarget::Keep
+    } else {
+        PageTarget::Inputs
+    }
+}
+
 /// Navigate to the page selected by a second launch's `--page`, or leave the
 /// current page alone when the pattern matches neither a visible menu nor the
 /// built-in Flake Inputs page.
@@ -100,20 +121,24 @@ pub(super) fn apply_page_pattern(app: &Rc<App>, pattern: &regex::Regex) {
     }
     app.page_pending.set(false);
     let menus = sorted_menus(app);
-    if pattern_matches_inputs(pattern) {
-        show_inputs_page(app);
-    } else if let Some(file) = select_menu_file(&menus, pattern) {
-        app.showing_inputs.set(false);
-        app.inputs_list.unselect_all();
-        ensure_page(app, &file);
-        super::view::show_page(app, &file);
-        *app.current_file.borrow_mut() = file.clone();
-        select_file(app, &file);
-        super::controls::apply_control_filter(app);
-        super::enrich::query_current_page(app, &app.tx);
-        super::view::focus_page(app, &file);
-    } else if !page_is_open(app) {
-        show_inputs_page(app);
+    match page_target(
+        pattern_matches_inputs(pattern),
+        select_menu_file(&menus, pattern),
+        page_is_open(app),
+    ) {
+        PageTarget::Inputs => show_inputs_page(app),
+        PageTarget::Menu(file) => {
+            app.showing_inputs.set(false);
+            app.inputs_list.unselect_all();
+            ensure_page(app, &file);
+            super::view::show_page(app, &file);
+            *app.current_file.borrow_mut() = file.clone();
+            select_file(app, &file);
+            super::controls::apply_control_filter(app);
+            super::enrich::query_current_page(app, &app.tx);
+            super::view::focus_page(app, &file);
+        }
+        PageTarget::Keep => {}
     }
     app.window.present();
 }
@@ -553,6 +578,17 @@ pub(super) fn strip_add_prefix(label: &str) -> String {
     }
 }
 
+/// The label for an insert button: the marker label, else the snippet label,
+/// else the marker name, with a duplicated "Add" prefix removed.
+pub(super) fn insert_button_label(marker: &InsertMarker, snippet: &SnippetSpec) -> String {
+    let label = marker
+        .label
+        .clone()
+        .or_else(|| (!snippet.label.is_empty()).then(|| snippet.label.clone()))
+        .unwrap_or_else(|| marker.name.clone());
+    strip_add_prefix(&label)
+}
+
 /// Build the "Add <snippet>" button for every `@insert` marker, resolving its
 /// target group from the marker, or from the record directly above it.
 fn build_insert_buttons(app: &Rc<App>, menu: &MenuModel) -> Vec<InsertButton> {
@@ -561,12 +597,7 @@ fn build_insert_buttons(app: &Rc<App>, menu: &MenuModel) -> Vec<InsertButton> {
         let Some(snippet) = menu.snippets.iter().find(|s| s.name == marker.name) else {
             continue;
         };
-        let label = marker
-            .label
-            .clone()
-            .or_else(|| (!snippet.label.is_empty()).then(|| snippet.label.clone()))
-            .unwrap_or_else(|| marker.name.clone());
-        let label = strip_add_prefix(&label);
+        let label = insert_button_label(marker, snippet);
         let text = if label.is_empty() {
             "Add".to_string()
         } else {
@@ -628,6 +659,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.2.2
     fn sorts_menus_by_category_then_order_then_name() {
         let mut menus = vec![
             menu("02-Core", 10, "Bar", "bar.nix"),
@@ -640,6 +672,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.2.1
     fn groups_keep_first_seen_order_and_member_order() {
         let menus = vec![
             menu("01-Users", 10, "User", "user.nix"),
@@ -672,6 +705,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: cli.1.5
     fn selects_first_regex_match_in_sorted_order() {
         let menus = vec![
             menu("01-Users", 10, "User", "user.nix"),
@@ -696,6 +730,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: cli.1.7
     fn matches_the_builtin_inputs_page_by_label() {
         assert!(pattern_matches_inputs(
             &regex::Regex::new("^Flake Inputs$").unwrap()
@@ -703,6 +738,71 @@ mod tests {
         assert!(!pattern_matches_inputs(
             &regex::Regex::new("^Patches$").unwrap()
         ));
+    }
+
+    #[test]
+    // INVENTORY: cli.1.6
+    fn t_cli_1_6_the_pattern_matches_a_menu_file_path() {
+        let menus = vec![
+            menu("01-Users", 10, "User", "user.nix"),
+            menu("02-Core", 10, "Bar", "bar.nix"),
+            menu("02-Core", 20, "Dock", "dock.nix"),
+        ];
+        let pattern = regex::Regex::new("dock\\.nix").unwrap();
+        assert_eq!(
+            select_menu_file(&menus, &pattern).as_deref(),
+            Some("dock.nix")
+        );
+    }
+
+    #[test]
+    // INVENTORY: cli.1.8
+    fn t_cli_1_8_a_pattern_matching_neither_keeps_the_open() {
+        let menus = vec![menu("01-Users", 10, "User", "user.nix")];
+        let pattern = regex::Regex::new("no-such-menu").unwrap();
+        assert_eq!(select_menu_file(&menus, &pattern), None);
+    }
+
+    #[test]
+    // INVENTORY: cli.1.9
+    fn t_cli_1_9_a_pattern_matching_neither_with_no_open() {
+        let menus = vec![menu("01-Users", 10, "User", "user.nix")];
+        let pattern = regex::Regex::new("no-such-menu").unwrap();
+        assert_eq!(
+            page_target(false, select_menu_file(&menus, &pattern), false),
+            PageTarget::Inputs
+        );
+        assert_eq!(
+            page_target(false, select_menu_file(&menus, &pattern), true),
+            PageTarget::Keep
+        );
+        assert_eq!(
+            page_target(false, Some("user.nix".to_string()), false),
+            PageTarget::Menu("user.nix".to_string())
+        );
+        assert_eq!(page_target(true, None, false), PageTarget::Inputs);
+    }
+
+    #[test]
+    // INVENTORY: errors.5.2
+    fn t_errors_5_2_a_page_miss_with_no_open_page() {
+        let menus = vec![menu("01-Users", 10, "User", "user.nix")];
+        let pattern = regex::Regex::new("no-such-menu").unwrap();
+        assert_eq!(
+            page_target(false, select_menu_file(&menus, &pattern), false),
+            PageTarget::Inputs
+        );
+    }
+
+    #[test]
+    // INVENTORY: errors.5.3
+    fn t_errors_5_3_a_page_miss_with_an_open_page() {
+        let menus = vec![menu("01-Users", 10, "User", "user.nix")];
+        let pattern = regex::Regex::new("no-such-menu").unwrap();
+        assert_eq!(
+            page_target(false, select_menu_file(&menus, &pattern), true),
+            PageTarget::Keep
+        );
     }
 
     #[test]
@@ -718,5 +818,27 @@ mod tests {
             Some("web-browser-symbolic")
         );
         assert_eq!(pick_icon_name(only_fallback, None), None);
+    }
+
+    // INVENTORY: dsl.8.7
+    #[test]
+    fn t_dsl_8_7_an_insert_label_overrides_the_snippet_label() {
+        let mut marker = InsertMarker {
+            name: "keybind".to_string(),
+            ..InsertMarker::default()
+        };
+        let mut snippet = SnippetSpec {
+            name: "keybind".to_string(),
+            label: "Add keybind".to_string(),
+            ..SnippetSpec::default()
+        };
+        assert_eq!(insert_button_label(&marker, &snippet), "keybind");
+
+        marker.label = Some("Custom".to_string());
+        assert_eq!(insert_button_label(&marker, &snippet), "Custom");
+
+        marker.label = None;
+        snippet.label.clear();
+        assert_eq!(insert_button_label(&marker, &snippet), "keybind");
     }
 }

@@ -120,10 +120,13 @@ fn preview(
             .css_classes(["dim-label", "caption"])
             .build(),
     );
-    if let Some(theme) = theme {
-        root.append(&cursor_grid(&theme, 40));
-    } else {
-        root.append(&asset_grid(previews, 40));
+    match style_choice::preview_source(installed, !previews.is_empty()) {
+        style_choice::PreviewSource::Live => {
+            if let Some(theme) = theme {
+                root.append(&cursor_grid(&theme, 40));
+            }
+        }
+        _ => root.append(&asset_grid(previews, 40)),
     }
     root.upcast()
 }
@@ -158,4 +161,55 @@ pub(crate) fn build_cursor_theme(
         items,
         "Search installed and available cursor themes",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> std::path::PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("nsg-cursor-theme-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    // INVENTORY: style.4.1
+    // INVENTORY: style.4.2
+    fn installed_and_uninstalled_themes_pick_the_right_preview_source() {
+        assert_eq!(
+            style_choice::preview_source(true, false),
+            style_choice::PreviewSource::Live
+        );
+        assert_eq!(
+            style_choice::preview_source(false, true),
+            style_choice::PreviewSource::Baked
+        );
+        assert_eq!(
+            style_choice::preview_source(false, false),
+            style_choice::PreviewSource::Placeholder
+        );
+    }
+
+    #[test]
+    // INVENTORY: style.4.6
+    fn a_missing_sample_cursor_name_is_skipped_and_the_next_name_is_tried() {
+        let root = temp_root("sample");
+        let cursors = root.join("cursors");
+        fs::create_dir_all(&cursors).unwrap();
+        fs::write(cursors.join("left_ptr"), b"stub").unwrap();
+        let theme = ThemeRoot {
+            name: "Bibata".to_string(),
+            label: "Bibata".to_string(),
+            path: root.clone(),
+            parent: root.parent().unwrap().to_path_buf(),
+            has_cursors: true,
+        };
+        let found = sample_path(&theme, &["default", "left_ptr"]).unwrap();
+        assert_eq!(found.file_name().unwrap(), "left_ptr");
+        assert!(sample_path(&theme, &["default", "missing"]).is_none());
+        let _ = fs::remove_dir_all(root);
+    }
 }

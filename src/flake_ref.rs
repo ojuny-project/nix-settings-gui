@@ -647,6 +647,15 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.1.1
+    // INVENTORY: refs.1.2
+    // INVENTORY: refs.1.3
+    // INVENTORY: refs.1.4
+    // INVENTORY: refs.1.5
+    // INVENTORY: refs.1.6
+    // INVENTORY: refs.1.7
+    // INVENTORY: inputs.10.5
+    // INVENTORY: inputs.10.9
     fn round_trips_every_url_type() {
         for input in [
             "nixpkgs",
@@ -685,6 +694,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.10.4
     fn renders_nixpkgs_channel() {
         let reference = FlakeRef::Github {
             owner: "NixOS".to_string(),
@@ -696,6 +706,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.2.3
     fn parses_query_flags() {
         let reference =
             parse("git+https://example.org/repo?dir=pkgs&shallow=1&submodules=1&lfs=1").unwrap();
@@ -709,6 +720,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.2.5
     fn encodes_spaces_in_selectors() {
         let reference = FlakeRef::Github {
             owner: "NixOS".to_string(),
@@ -717,5 +729,112 @@ mod tests {
             query: Query::default(),
         };
         assert_eq!(render(&reference), "github:NixOS/nixpkgs/release%20branch");
+    }
+
+    #[test]
+    // INVENTORY: refs.1.8
+    fn t_refs_1_8_an_http_archive_url_becomes_a_tarball() {
+        assert!(matches!(
+            parse("https://example.org/flake.tar.gz").unwrap(),
+            FlakeRef::Tarball { .. }
+        ));
+        assert!(matches!(
+            parse("https://example.org/flake.txt").unwrap(),
+            FlakeRef::File { .. }
+        ));
+    }
+
+    #[test]
+    // INVENTORY: refs.1.9
+    fn t_refs_1_9_an_empty_location_errors_with_flake_location() {
+        let error = parse("   ").unwrap_err();
+        assert_eq!(error, "flake location is empty");
+    }
+
+    #[test]
+    // INVENTORY: refs.1.10
+    fn t_refs_1_10_a_hosted_location_without_owner_and_repository() {
+        let error = parse("github:NixOS").unwrap_err();
+        assert!(error.contains("owner/repository"), "{error}");
+        assert!(parse("gitlab:").is_err());
+        assert!(parse("sourcehut:owner").is_err());
+    }
+
+    #[test]
+    // INVENTORY: refs.1.11
+    fn t_refs_1_11_a_file_transport_without_a_scheme_errors() {
+        let error = parse("file+ftp://example.org/flake").unwrap_err();
+        assert!(error.contains("expected http://, https://, or file://"));
+    }
+
+    #[test]
+    // INVENTORY: refs.2.1
+    fn t_refs_2_1_query_attributes_render_in_host_dir_ref() {
+        let reference = FlakeRef::Git {
+            transport: GitTransport::Https,
+            url: "example.org/repo".to_string(),
+            query: Query {
+                host: Some("git.example.org".to_string()),
+                dir: Some("pkgs".to_string()),
+                ref_: Some("main".to_string()),
+                rev: Some("abc".to_string()),
+                nar_hash: Some("sha256-x".to_string()),
+                shallow: true,
+                submodules: true,
+                lfs: true,
+            },
+        };
+        assert_eq!(
+            render(&reference),
+            "git+https://example.org/repo?host=git.example.org&dir=pkgs&ref=main&rev=abc&narHash=sha256-x&shallow=1&submodules=1&lfs=1"
+        );
+    }
+
+    #[test]
+    // INVENTORY: refs.2.2
+    fn t_refs_2_2_an_unknown_query_parameter_is_ignored() {
+        let reference = parse("git+https://example.org/repo?bogus=1&dir=pkgs").unwrap();
+        assert_eq!(render(&reference), "git+https://example.org/repo?dir=pkgs");
+    }
+
+    #[test]
+    // INVENTORY: refs.2.4
+    fn t_refs_2_4_narhash_and_narhash_are_both_accepted() {
+        let camel = parse("git+https://example.org/repo?narHash=sha256-camel").unwrap();
+        let lower = parse("git+https://example.org/repo?narhash=sha256-lower").unwrap();
+        let FlakeRef::Git { query, .. } = camel else {
+            panic!("not a git reference");
+        };
+        assert_eq!(query.nar_hash.as_deref(), Some("sha256-camel"));
+        let FlakeRef::Git { query, .. } = lower else {
+            panic!("not a git reference");
+        };
+        assert_eq!(query.nar_hash.as_deref(), Some("sha256-lower"));
+    }
+
+    #[test]
+    // INVENTORY: refs.2.6
+    fn t_refs_2_6_path_segments_in_indirect_and_hosted_references() {
+        let hosted = parse("github:owner name/repo name").unwrap();
+        assert_eq!(render(&hosted), "github:owner%20name/repo%20name");
+        let indirect = parse("flake:my flake/branch").unwrap();
+        assert_eq!(render(&indirect), "flake:my%20flake/branch");
+    }
+
+    #[test]
+    // INVENTORY: refs.2.7
+    fn t_refs_2_7_an_empty_query_renders_no_question_mark() {
+        let reference = parse("git+https://example.org/repo").unwrap();
+        assert!(!render(&reference).contains('?'));
+    }
+
+    #[test]
+    // INVENTORY: refs.2.8
+    fn t_refs_2_8_a_leading_authority_marker_is_stripped() {
+        let reference = parse("git+https:////example.org/repo").unwrap();
+        let FlakeRef::Git { url, .. } = reference else {
+            panic!("not a git reference");
+        };
+        assert_eq!(url, "example.org/repo");
     }
 }

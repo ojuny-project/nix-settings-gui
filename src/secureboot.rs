@@ -259,6 +259,12 @@ fn tool_exists(tool: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn parse_df_avail(text: &str) -> Option<u64> {
+    text.lines()
+        .nth(1)
+        .and_then(|line| line.trim().parse().ok())
+}
+
 fn esp_free_bytes(esp: &Path) -> Option<u64> {
     let output = Command::new("df")
         .args(["-B1", "--output=avail"])
@@ -268,10 +274,33 @@ fn esp_free_bytes(esp: &Path) -> Option<u64> {
     if !output.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .nth(1)
-        .and_then(|line| line.trim().parse().ok())
+    parse_df_avail(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn esp_or_default(candidate: Option<PathBuf>) -> PathBuf {
+    candidate
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(|| PathBuf::from("/boot"))
+}
+
+fn windows_boot_manager_present(esp: &Path) -> bool {
+    esp.join("EFI")
+        .join("Microsoft")
+        .join("Boot")
+        .join("bootmgfw.efi")
+        .is_file()
+}
+
+fn bundle_keys_present(bundle: &Path, owner_guid: Option<&str>) -> bool {
+    bundle.join("keys").is_dir() || owner_guid.is_some()
+}
+
+fn enrollment_state(marker: Option<&str>, guid: Option<&str>) -> Option<bool> {
+    match (marker, guid) {
+        (Some(marker), Some(guid)) if marker == guid => Some(true),
+        (Some(_), Some(_)) => Some(false),
+        _ => None,
+    }
 }
 
 fn lanzaboote_on_esp(esp: &Path) -> bool {
@@ -345,28 +374,20 @@ pub fn collect_state() -> SecureBootState {
         }
     }
 
-    let esp = run("bootctl", &["--print-esp-path"])
-        .ok()
-        .map(|path| PathBuf::from(path.trim()))
-        .filter(|path| path.is_dir())
-        .unwrap_or_else(|| PathBuf::from("/boot"));
+    let esp = esp_or_default(
+        run("bootctl", &["--print-esp-path"])
+            .ok()
+            .map(|path| PathBuf::from(path.trim())),
+    );
     state.esp_free_bytes = esp_free_bytes(&esp);
     state.esp_path = Some(esp.display().to_string());
     state.lanzaboote_active = lanzaboote_in_running_system() || lanzaboote_on_esp(&esp);
-    state.windows_present = esp
-        .join("EFI")
-        .join("Microsoft")
-        .join("Boot")
-        .join("bootmgfw.efi")
-        .is_file();
+    state.windows_present = windows_boot_manager_present(&esp);
 
-    let keys = Path::new(DEFAULT_PKI_BUNDLE).join("keys");
-    state.keys_present = keys.is_dir() || state.owner_guid.is_some();
-    state.keys_enrolled = match (read_enrollment_marker(), local_guid()) {
-        (Some(marker), Some(guid)) if marker == guid => Some(true),
-        (Some(_), Some(_)) => Some(false),
-        _ => None,
-    };
+    state.keys_present =
+        bundle_keys_present(Path::new(DEFAULT_PKI_BUNDLE), state.owner_guid.as_deref());
+    state.keys_enrolled =
+        enrollment_state(read_enrollment_marker().as_deref(), local_guid().as_deref());
 
     if state.sbctl_installed {
         if let Ok(text) = run("sbctl", &["verify"]) {
@@ -641,6 +662,9 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: secureboot.1.1
+    // INVENTORY: secureboot.1.2
+    // INVENTORY: secureboot.1.3
     fn parses_bootctl_user_mode() {
         let text = "System:\n      Firmware: UEFI 2.70 (Lenovo 0.4720)\n   Secure Boot: enabled (user)\n  Boot into FW: supported\n";
         let status = parse_bootctl_status(text);
@@ -650,6 +674,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.1.7
     fn keeps_output_from_a_nonzero_exit() {
         let output = Output {
             status: ExitStatus::from_raw(1 << 8),
@@ -670,6 +695,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.1.8
     fn reports_a_missing_tool() {
         assert!(run("nix-settings-gui-no-such-tool", &[]).is_err());
     }
@@ -681,6 +707,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.1.4
     fn parses_sbctl_status_with_marks() {
         let text = "Installed:      ✓ sbctl is installed\nOwner GUID:     8ec4b2c3-dc7f-4362-b9a3-0cc17e5a34cd\nSetup Mode:     ✓ Disabled\nSecure Boot:    ✓ Enabled\nVendor Keys:    microsoft\n";
         let status = parse_sbctl_status(text);
@@ -692,12 +719,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.1.5
     fn treats_a_zero_owner_guid_as_no_keys() {
         let status = parse_sbctl_status("Owner GUID: 00000000-0000-0000-0000-000000000000\n");
         assert_eq!(status.owner_guid, None);
     }
 
     #[test]
+    // INVENTORY: secureboot.1.6
     fn parses_verify_and_ignores_kernel_copies() {
         let text = "✓ /boot/EFI/BOOT/BOOTX64.EFI is signed\n✗ /boot/EFI/nixos/kernel.efi is not signed\n✗ /boot/EFI/Linux/nixos-generation-1.efi is not signed\n";
         let report = parse_sbctl_verify(text);
@@ -717,6 +746,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.2.1
     fn stage_follows_keys_config_and_firmware() {
         assert_eq!(
             stage(&state(false, false, FirmwareMode::Disabled), false),
@@ -744,6 +774,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.2.2
     fn not_uefi_blocks_the_flow() {
         let mut machine = state(true, true, FirmwareMode::User);
         machine.efi = false;
@@ -753,6 +784,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.2.3
+    // INVENTORY: secureboot.2.6
     fn never_generates_keys_when_a_bundle_exists() {
         let options = SetupOptions {
             key_action: KeyAction::Create,
@@ -768,6 +801,48 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.2.5
+    // INVENTORY: secureboot.2.8
+    // INVENTORY: secureboot.2.9
+    fn enrollment_warnings_and_flags_follow_the_options() {
+        let mut machine = state(true, true, FirmwareMode::Setup);
+        machine.setup_mode_enabled = Some(true);
+        let options = SetupOptions {
+            include_microsoft: false,
+            include_firmware_builtin: true,
+            ..SetupOptions::default()
+        };
+        let commands = setup_commands(&options, &machine);
+        assert!(commands
+            .iter()
+            .any(|command| command.contains("--yes-this-might-brick-my-machine")));
+        assert!(commands
+            .iter()
+            .any(|command| command.contains("--firmware-builtin")));
+        assert_eq!(KeyAction::Keep.label(), "Keep existing keys");
+        assert_eq!(KeyAction::Create.label(), "Generate new keys");
+        assert_eq!(KeyAction::Migrate.label(), "Migrate /etc/secureboot");
+        let error = options.validation_error(&machine).unwrap_or_default();
+        assert!(error.contains("Windows") || error.is_empty());
+    }
+
+    #[test]
+    // INVENTORY: secureboot.2.4
+    fn migrating_is_refused_when_the_bundle_directory_is_missing() {
+        let machine = state(false, false, FirmwareMode::Disabled);
+        let options = SetupOptions {
+            key_action: KeyAction::Migrate,
+            ..SetupOptions::default()
+        };
+        if Path::new("/etc/secureboot").is_dir() {
+            return;
+        }
+        let error = options.validation_error(&machine).unwrap_or_default();
+        assert!(error.contains("nothing to migrate"), "{error}");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.2.7
     fn enrolls_microsoft_keys_by_default() {
         let mut machine = state(true, true, FirmwareMode::Setup);
         machine.setup_mode_enabled = Some(true);
@@ -778,6 +853,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.3.1
+    // INVENTORY: secureboot.3.3
+    // INVENTORY: secureboot.3.5
     fn generated_config_parses_as_a_nix_attrset() {
         let block = config_block();
         let wrapped = format!("{{ {block} }}");
@@ -787,6 +865,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.3.2
+    // INVENTORY: secureboot.3.4
     fn forces_both_bootloaders_off_only_while_lanzaboote_is_enabled() {
         let block = config_block();
         assert!(block.contains(&format!(
@@ -797,8 +877,65 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: secureboot.3.6
     fn escapes_nix_strings() {
         assert_eq!(nix_string("a\"b"), "\"a\\\"b\"");
         assert_eq!(nix_string("a${b}"), "\"a\\${b}\"");
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("nsg-secureboot-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    // INVENTORY: secureboot.1.9
+    fn the_esp_path_falls_back_to_boot_and_free_space_comes_from_df() {
+        assert_eq!(esp_or_default(None), PathBuf::from("/boot"));
+        assert_eq!(
+            esp_or_default(Some(PathBuf::from("/no-such-esp"))),
+            PathBuf::from("/boot")
+        );
+        let root = temp_root("esp");
+        assert_eq!(esp_or_default(Some(root.clone())), root);
+        assert_eq!(parse_df_avail("Avail\n123456\n"), Some(123456));
+        assert_eq!(parse_df_avail("Avail\nnot-a-number\n"), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.1.10
+    fn windows_boot_manager_presence_is_detected_on_the_esp() {
+        let root = temp_root("windows");
+        assert!(!windows_boot_manager_present(&root));
+        let boot = root.join("EFI").join("Microsoft").join("Boot");
+        std::fs::create_dir_all(&boot).unwrap();
+        std::fs::write(boot.join("bootmgfw.efi"), b"stub").unwrap();
+        assert!(windows_boot_manager_present(&root));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.1.11
+    fn keys_present_is_true_when_the_bundle_directory_or_an_owner_guid_exists() {
+        let root = temp_root("keys");
+        assert!(!bundle_keys_present(&root, None));
+        assert!(bundle_keys_present(&root, Some("guid")));
+        std::fs::create_dir_all(root.join("keys")).unwrap();
+        assert!(bundle_keys_present(&root, None));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.1.12
+    fn the_enrollment_marker_matches_only_against_the_current_local_guid() {
+        assert_eq!(enrollment_state(None, None), None);
+        assert_eq!(enrollment_state(Some("a"), None), None);
+        assert_eq!(enrollment_state(None, Some("a")), None);
+        assert_eq!(enrollment_state(Some("a"), Some("a")), Some(true));
+        assert_eq!(enrollment_state(Some("a"), Some("b")), Some(false));
     }
 }

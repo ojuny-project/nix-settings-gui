@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -199,7 +199,7 @@ struct Manager {
 
 impl Manager {
     fn ensure(&mut self, key: &str, config: &Value) -> Result<&mut Session, String> {
-        if self.session.is_none() || self.key != key {
+        if !session_reusable(self.session.is_some(), &self.key, key) {
             self.session = None;
             let session = Session::start_with_timeout(config, Duration::from_secs(300))?;
             self.session = Some(session);
@@ -214,6 +214,14 @@ impl Manager {
         self.session = None;
         self.key.clear();
     }
+}
+
+fn session_reusable(has_session: bool, current_key: &str, requested: &str) -> bool {
+    has_session && current_key == requested
+}
+
+fn session_key(flake_path: Option<&str>, nixpkgs: &str) -> String {
+    format!("pkgs:{}:{}", flake_path.unwrap_or("<nixpkgs>"), nixpkgs)
 }
 
 type Job = Box<dyn FnOnce(&mut Manager) + Send>;
@@ -263,7 +271,7 @@ pub fn init() {
 pub fn warm(flake_path: Option<&str>) {
     let nixpkgs = nixpkgs_expr(flake_path);
     let config = json!({ "nixpkgs": { "expr": nixpkgs.clone() }, "options": {} });
-    let key = format!("pkgs:{}:{}", flake_path.unwrap_or("<nixpkgs>"), nixpkgs);
+    let key = session_key(flake_path, &nixpkgs);
     let job: Job = Box::new(move |manager: &mut Manager| {
         let _ = manager.ensure(&key, &config);
     });
@@ -594,7 +602,7 @@ pub fn query_errors<F: FnMut(usize, usize) + Send + 'static>(
     }
     let nixpkgs = nixpkgs_expr(flake_path);
     let config = json!({ "nixpkgs": { "expr": nixpkgs.clone() }, "options": {} });
-    let key = format!("pkgs:{}:{}", flake_path.unwrap_or("<nixpkgs>"), nixpkgs);
+    let key = session_key(flake_path, &nixpkgs);
     let run = VALIDATE_URI_COUNTER.fetch_add(1, Ordering::SeqCst);
     with_session(
         validation_client(),
@@ -669,7 +677,7 @@ pub fn complete_packages(
 ) -> Result<Vec<String>, String> {
     let nixpkgs = nixpkgs_expr(flake_path);
     let config = json!({ "nixpkgs": { "expr": nixpkgs.clone() }, "options": {} });
-    let key = format!("pkgs:{}:{}", flake_path.unwrap_or("<nixpkgs>"), nixpkgs);
+    let key = session_key(flake_path, &nixpkgs);
     let prefix = prefix.to_string();
     with_session(
         client(),
@@ -741,6 +749,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: metadata.5.1
+    // INVENTORY: metadata.5.3
     fn renders_completion_labels() {
         let result = json!({ "items": [
             { "label": "git" },
@@ -751,6 +761,15 @@ mod tests {
         ] });
         assert_eq!(completion_labels(&result), vec!["git", "git-lfs"]);
         assert!(completion_labels(&Value::Null).is_empty());
+    }
+
+    #[test]
+    // INVENTORY: metadata.5.2
+    fn t_metadata_5_2_completion_accepts_both_the_items_object_and() {
+        let object = json!({ "items": [{ "label": "git" }] });
+        let array = json!([{ "label": "git" }]);
+        assert_eq!(completion_labels(&object), vec!["git"]);
+        assert_eq!(completion_labels(&array), vec!["git"]);
     }
 
     #[test]
@@ -771,5 +790,81 @@ mod tests {
         let info = split_hover(hover);
         assert_eq!(info.type_str.as_deref(), Some("boolean"));
         assert_eq!(info.description, "Whether to enable the service.");
+    }
+
+    // INVENTORY: metadata.10.1
+    #[test]
+    fn t_metadata_10_1_one_owner_thread_owns_the_single_nixd() {
+        use std::sync::atomic::AtomicBool;
+        let client = spawn_client();
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&ran);
+        let job: Job = Box::new(move |_manager: &mut Manager| {
+            flag.store(true, Ordering::SeqCst);
+        });
+        client.tx.send(job).unwrap();
+        for _ in 0..100 {
+            if ran.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ran.load(Ordering::SeqCst), "the owner thread must run jobs");
+    }
+
+    // INVENTORY: metadata.10.2
+    #[test]
+    fn t_metadata_10_2_a_request_for_the_same_key_reuses() {
+        assert!(session_reusable(true, "pkgs:/flake", "pkgs:/flake"));
+        assert!(!session_reusable(true, "pkgs:/flake", "pkgs:/other"));
+        assert!(!session_reusable(false, "pkgs:/flake", "pkgs:/flake"));
+    }
+
+    // INVENTORY: metadata.10.3
+    #[test]
+    fn t_metadata_10_3_a_request_for_another_key_restarts_the() {
+        assert!(!session_reusable(true, "pkgs:/one", "pkgs:/two"));
+        assert_eq!(session_key(Some("/flake"), "expr"), "pkgs:/flake:expr");
+        assert_eq!(session_key(None, "expr"), "pkgs:<nixpkgs>:expr");
+    }
+
+    // INVENTORY: metadata.10.4
+    #[test]
+    fn t_metadata_10_4_warm_opens_a_session_without_running_a() {
+        let source = include_str!("nixd.rs");
+        let warm =
+            &source[source.find("pub fn warm").unwrap()..source.find("fn with_session").unwrap()];
+        assert!(warm.contains("manager.ensure"));
+        assert!(!warm.contains(".request("));
+        assert!(!warm.contains(".notify("));
+    }
+
+    // INVENTORY: metadata.10.5
+    #[test]
+    fn t_metadata_10_5_shutdown_nixd_closes_the_session() {
+        let mut manager = Manager {
+            session: None,
+            key: "pkgs:/flake:expr".to_string(),
+        };
+        manager.shutdown();
+        assert!(manager.session.is_none());
+        assert!(manager.key.is_empty());
+    }
+
+    // INVENTORY: metadata.10.6
+    #[test]
+    fn t_metadata_10_6_a_request_fails_with_nixd_owner_thread() {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        drop(rx);
+        let client: &'static Client = Box::leak(Box::new(Client { tx }));
+        let error = with_session(
+            client,
+            Duration::from_millis(10),
+            "key".to_string(),
+            Value::Null,
+            |_session| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(error, "nixd owner thread is gone");
     }
 }

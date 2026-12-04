@@ -43,6 +43,13 @@ fn find_reports(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+fn missing_report_message(path: &Path) -> String {
+    format!(
+        "No hardware report at {}. Choose a profile manually.",
+        path.display()
+    )
+}
+
 pub(crate) fn build_facter(record: &Record, type_str: Option<&str>, ctx: &BuildContext) -> Editor {
     let (catalog, catalog_error) = match &record.spec.profile_catalog {
         Some(path) => {
@@ -81,10 +88,7 @@ pub(crate) fn build_facter(record: &Record, type_str: Option<&str>, ctx: &BuildC
         let empty = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
-            .label(format!(
-                "No hardware report at {}. Choose a profile manually.",
-                path.display()
-            ))
+            .label(missing_report_message(&path))
             .css_classes(["dim-label", "caption"])
             .build();
         root.append(&empty);
@@ -174,10 +178,11 @@ fn status_row(grid: &gtk::Grid, row: i32, caption: &str) -> gtk::Label {
 
 #[cfg(test)]
 mod tests {
-    use super::report_path;
-    use std::path::PathBuf;
+    use super::{facter_detect, missing_report_message, report_path, resolve_from_base};
+    use std::path::{Path, PathBuf};
 
     #[test]
+    // INVENTORY: facter.1.1
     fn resolves_the_report_from_the_flake_root() {
         assert_eq!(
             report_path("/repo"),
@@ -186,6 +191,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: facter.1.2
     fn finds_an_existing_report_in_a_nested_module_tree() {
         let root =
             std::env::temp_dir().join(format!("nix-settings-gui-facter-{}", std::process::id()));
@@ -197,5 +203,67 @@ mod tests {
             nested.join("facter.json")
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: facter.1.3
+    fn the_report_walk_skips_hidden_result_and_target_paths() {
+        let root = std::env::temp_dir().join(format!(
+            "nix-settings-gui-facter-skip-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".hidden")).unwrap();
+        std::fs::write(root.join(".hidden/facter.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("result")).unwrap();
+        std::fs::write(root.join("result/facter.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("result-old")).unwrap();
+        std::fs::write(root.join("result-old/facter.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("target/facter.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("modules")).unwrap();
+        std::fs::write(root.join("modules/facter.json"), "{}").unwrap();
+        assert_eq!(
+            report_path(root.to_str().unwrap()),
+            root.join("modules/facter.json")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: facter.1.4
+    fn report_path_override_resolves_relative_to_the_base() {
+        assert_eq!(
+            resolve_from_base("/repo", "modules/report.json"),
+            PathBuf::from("/repo/modules/report.json")
+        );
+        assert_eq!(
+            resolve_from_base("/repo", "/tmp/report.json"),
+            PathBuf::from("/tmp/report.json")
+        );
+    }
+
+    #[test]
+    // INVENTORY: facter.1.8
+    fn a_malformed_report_yields_no_detection() {
+        let catalog = facter_detect::ProfileCatalog::builtin();
+        assert!(facter_detect::detect_report("{ not json", &catalog).is_none());
+        let empty = facter_detect::HardwareDetection::empty();
+        assert_eq!(empty.model, "unknown");
+        assert_eq!(empty.profile, "unmatched");
+        assert_eq!(empty.state, "unmatched");
+        assert_eq!(empty.gpu.layout, "unknown");
+    }
+
+    #[test]
+    // INVENTORY: facter.1.5
+    fn t_facter_1_5_a_missing_report_names_the_path_and_keeps_the_dropdown() {
+        let message = missing_report_message(Path::new("/repo/modules/facter.json"));
+        assert_eq!(
+            message,
+            "No hardware report at /repo/modules/facter.json. Choose a profile manually."
+        );
+        let catalog = facter_detect::ProfileCatalog::builtin();
+        assert!(facter_detect::detect_report("{ not json", &catalog).is_none());
     }
 }

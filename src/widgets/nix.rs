@@ -395,6 +395,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: dispatch.9.1
     fn quotes_and_escapes_strings() {
         assert_eq!(quote("hello"), "\"hello\"");
         assert_eq!(quote("a\"b"), "\"a\\\"b\"");
@@ -402,6 +403,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.9.2
     fn multiline_uses_indented_string() {
         assert_eq!(string_literal("one\ntwo"), "''\none\ntwo\n''");
         assert_eq!(string_literal("one"), "\"one\"");
@@ -415,6 +417,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.11.2
     fn keeps_valid_expressions_verbatim() {
         assert_eq!(expr_literal("pkgs.git"), "pkgs.git");
         assert_eq!(expr_literal("\"nix-command\""), "\"nix-command\"");
@@ -424,11 +427,13 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.9.3
     fn number_formatting_respects_digits() {
         assert_eq!(number_literal(8.0, 0), "8");
         assert_eq!(number_literal(1.5, 2), "1.50");
     }
     #[test]
+    // INVENTORY: dispatch.9.4
     fn path_literals_are_recognised() {
         assert_eq!(path_literal("./foo"), "./foo");
         assert_eq!(path_literal("/etc/x"), "/etc/x");
@@ -480,6 +485,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.11.1
     fn qualifies_single_bare_packages() {
         assert_eq!(literal_for_widget(WidgetKind::Package, "git"), "pkgs.git");
         assert_eq!(
@@ -491,6 +497,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.11.4
     fn wraps_bare_packages_in_with_pkgs() {
         assert_eq!(
             literal_for_widget(WidgetKind::Packages, "[ git vim ]"),
@@ -510,6 +517,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.9.5
     fn canonicalises_multiline_lists() {
         let list = "[\n      \"nix-command\"\n      \"flakes\"\n    ]";
         assert_eq!(
@@ -525,6 +533,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.11.3
     fn package_edits_keep_the_existing_with_wrapper() {
         let original = "[ git vim ]";
         assert_eq!(canonical_list(original, true), Some(original.to_string()));
@@ -535,6 +544,8 @@ mod tests {
         assert!(!package_items(&["git".into()]).contains("with pkgs;"));
     }
     #[test]
+    // INVENTORY: dispatch.12.1
+    // INVENTORY: dispatch.12.5
     fn canonicalises_module_lists_ignoring_scope() {
         let original = "[\n  self.modules.nixos.common\n  self.modules.nixos.audio\n]";
         assert_eq!(
@@ -548,6 +559,15 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.10.1
+    // INVENTORY: dispatch.10.2
+    // INVENTORY: dispatch.10.3
+    // INVENTORY: dispatch.10.4
+    // INVENTORY: dispatch.10.5
+    // INVENTORY: dispatch.14.1
+    // INVENTORY: dispatch.14.2
+    // INVENTORY: dispatch.14.3
+    // INVENTORY: dispatch.14.4
     fn unwraps_value_modifiers() {
         assert_eq!(unwrap_modifiers("lib.mkDefault true"), "true");
         assert_eq!(unwrap_modifiers("lib.mkForce pkgs.git"), "pkgs.git");
@@ -557,6 +577,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.10.6
     fn reads_nix_truthiness() {
         assert!(truthy("true"));
         assert!(truthy("1"));
@@ -568,6 +589,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.12.4
     fn canonicalises_single_module_reference() {
         let original = "self.modules.homeManager.homeconfig-den";
         assert_eq!(
@@ -594,6 +616,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.12.2
+    // INVENTORY: dispatch.12.3
     fn serialises_module_lists() {
         let names = vec!["audio".to_string(), "desktop".to_string()];
         assert_eq!(
@@ -608,11 +632,165 @@ mod tests {
         assert_eq!(serialize_modules(&[], "flake.modules.nixos."), "[]");
     }
     #[test]
+    // INVENTORY: dispatch.9.6
     fn quotes_dotted_attr_keys() {
         assert_eq!(attr_key("dank-rs.cal.simple"), "\"dank-rs.cal.simple\"");
         assert_eq!(attr_key("HDMI-A-1"), "\"HDMI-A-1\"");
         assert_eq!(attr_key("plain"), "plain");
         assert_eq!(attr_key(""), "\"\"");
         assert_eq!(attr_key("daily "), "\"daily \"");
+    }
+
+    #[test]
+    // INVENTORY: dispatch.10.7
+    fn package_expressions_are_truthy() {
+        assert!(truthy("pkgs.hello"));
+        assert!(truthy("lib.mkForce pkgs.hello"));
+        assert!(truthy("(pkgs.callPackage ./default.nix { })"));
+        assert!(!truthy("false"));
+    }
+
+    #[test]
+    // INVENTORY: dispatch.11.5
+    fn mixed_package_lists_get_no_with_wrapper() {
+        assert_eq!(
+            serialize_packages(&["git".into(), "pkgs.vim".into()]),
+            "[ git pkgs.vim ]"
+        );
+        assert_eq!(
+            literal_for_widget(WidgetKind::Packages, "[ git pkgs.vim ]"),
+            "[ git pkgs.vim ]"
+        );
+    }
+
+    #[test]
+    // INVENTORY: dispatch.11.6
+    fn invalid_nix_expressions_are_quoted() {
+        assert_eq!(package_literal("("), "\"(\"");
+        assert_eq!(package_literal("git!"), "\"git!\"");
+        assert_eq!(literal_for_widget(WidgetKind::Package, "("), "\"(\"");
+    }
+
+    #[test]
+    // INVENTORY: dispatch.11.7
+    fn empty_package_entries_are_dropped() {
+        assert_eq!(
+            package_items(&["".into(), "git".into(), "  ".into()]),
+            "[ git ]"
+        );
+        assert_eq!(
+            serialize_packages(&["git".into(), "".into()]),
+            "with pkgs; [ git ]"
+        );
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.1
+    fn switch_literals_default_to_false() {
+        assert_eq!(literal_for_widget(WidgetKind::Switch, "true"), "true");
+        assert_eq!(literal_for_widget(WidgetKind::Switch, "false"), "false");
+        assert_eq!(literal_for_widget(WidgetKind::Switch, "yes"), "false");
+        assert_eq!(literal_for_widget(WidgetKind::SecureBoot, "on"), "false");
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.2
+    fn numeric_literals_default_to_zero() {
+        assert_eq!(literal_for_widget(WidgetKind::Spin, " 42 "), "42");
+        assert_eq!(literal_for_widget(WidgetKind::Slider, "1.5"), "1.5");
+        assert_eq!(literal_for_widget(WidgetKind::Spin, "many"), "0");
+        assert_eq!(literal_for_widget(WidgetKind::Slider, ""), "0");
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.3
+    fn string_widgets_write_string_literals() {
+        for kind in [
+            WidgetKind::Text,
+            WidgetKind::Multiline,
+            WidgetKind::Color,
+            WidgetKind::Font,
+            WidgetKind::IconTheme,
+            WidgetKind::CursorTheme,
+        ] {
+            assert_eq!(literal_for_widget(kind, "hello"), "\"hello\"");
+        }
+        assert_eq!(
+            literal_for_widget(WidgetKind::Multiline, "one\ntwo"),
+            "''\none\ntwo\n''"
+        );
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.4
+    fn path_literals_stay_bare_or_become_strings() {
+        assert_eq!(literal_for_widget(WidgetKind::Path, "./a"), "./a");
+        assert_eq!(literal_for_widget(WidgetKind::Path, "../a"), "../a");
+        assert_eq!(literal_for_widget(WidgetKind::Path, "/etc/a"), "/etc/a");
+        assert_eq!(literal_for_widget(WidgetKind::Path, "a b"), "\"a b\"");
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.5
+    fn wallpaper_and_file_write_null_or_a_path() {
+        assert_eq!(literal_for_widget(WidgetKind::Wallpaper, "null"), "null");
+        assert_eq!(literal_for_widget(WidgetKind::File, "null"), "null");
+        assert_eq!(
+            literal_for_widget(WidgetKind::Wallpaper, "./wall.png"),
+            "./wall.png"
+        );
+        assert_eq!(
+            literal_for_widget(WidgetKind::File, "./file.txt"),
+            "./file.txt"
+        );
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.6
+    fn dropdown_literals_keep_verbs_bare() {
+        assert_eq!(literal_for_widget(WidgetKind::Dropdown, "auto"), "\"auto\"");
+        assert_eq!(literal_for_widget(WidgetKind::Radio, "auto"), "\"auto\"");
+        assert_eq!(literal_for_widget(WidgetKind::Dropdown, "true"), "true");
+        assert_eq!(literal_for_widget(WidgetKind::Dropdown, "42"), "42");
+        assert_eq!(literal_for_widget(WidgetKind::Dropdown, "null"), "null");
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.7
+    fn packages_parse_lists_and_qualify_single_names() {
+        assert_eq!(
+            literal_for_widget(WidgetKind::Packages, "[ git vim ]"),
+            "with pkgs; [ git vim ]"
+        );
+        assert_eq!(
+            literal_for_widget(WidgetKind::Packages, "git"),
+            "with pkgs; [ git ]"
+        );
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.8
+    fn empty_users_write_an_empty_set() {
+        assert_eq!(literal_for_widget(WidgetKind::Users, ""), "{ }");
+        assert_eq!(
+            literal_for_widget(WidgetKind::Users, "{ den = { }; }"),
+            "{ den = { }; }"
+        );
+    }
+
+    #[test]
+    // INVENTORY: dispatch.13.9
+    fn container_and_grid_kinds_write_expressions() {
+        for kind in [
+            WidgetKind::Submodule,
+            WidgetKind::HorizontalSubmodule,
+            WidgetKind::TableAttrset,
+            WidgetKind::TableList,
+            WidgetKind::GridConfiguration,
+            WidgetKind::Docker,
+            WidgetKind::Mounts,
+        ] {
+            assert_eq!(literal_for_widget(kind, "{ a = 1; }"), "{ a = 1; }");
+        }
     }
 }

@@ -1,4 +1,3 @@
-use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,20 +6,16 @@ use std::path::{Path, PathBuf};
 mod build_support;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=TINTED_SCHEMES_DIR");
     let schemes_dir = env::var("TINTED_SCHEMES_DIR").ok();
     let mut schemes: Vec<(String, [String; 16])> = Vec::new();
     if let Some(dir) = &schemes_dir {
         build_support::collect(Path::new(dir), &mut schemes);
     }
-    schemes.sort_by(|a, b| a.0.cmp(&b.0));
-    schemes.dedup_by(|a, b| a.0 == b.0);
-    match (&schemes_dir, schemes.is_empty()) {
-        (None, _) => {
-            println!("cargo:warning=TINTED_SCHEMES_DIR unset; theme page will be a text field")
-        }
-        (Some(d), true) => println!("cargo:warning={d} yielded no base16 schemes; check layout"),
-        _ => {}
+    let schemes = build_support::sorted_deduped(schemes);
+    if let Some(warning) =
+        build_support::scheme_warning(schemes_dir.as_deref(), !schemes.is_empty())
+    {
+        println!("cargo:warning={warning}");
     }
 
     let mut out = String::from("pub static SCHEMES: &[(&str, [&str; 16])] = &[\n");
@@ -36,36 +31,6 @@ fn main() {
     style_catalog_code();
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct StyleManifest {
-    #[serde(default)]
-    fonts: Vec<FontEntry>,
-    #[serde(default)]
-    icons: Vec<ThemeEntry>,
-    #[serde(default)]
-    cursors: Vec<ThemeEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FontEntry {
-    label: String,
-    value: String,
-    package: String,
-    preview: String,
-    #[serde(default)]
-    monospace: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct ThemeEntry {
-    label: String,
-    value: String,
-    package: String,
-    previews: Vec<String>,
-    #[serde(default)]
-    variant: String,
-}
-
 fn rust_string(value: &str) -> String {
     format!("{value:?}")
 }
@@ -78,13 +43,11 @@ fn embedded(path: &str) -> String {
 
 fn style_catalog_code() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/style-catalog");
-    println!("cargo:rerun-if-changed={}", dir.display());
+    for directive in build_support::rerun_directives(&dir) {
+        println!("{directive}");
+    }
     let manifest_path = dir.join("manifest.json");
-    println!("cargo:rerun-if-changed={}", manifest_path.display());
-    let manifest: StyleManifest = fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let manifest = build_support::load_style_manifest(&manifest_path);
 
     let mut out = String::new();
     out.push_str("pub static FONTS: &[super::StyleEntry] = &[\n");

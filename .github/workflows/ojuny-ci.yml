@@ -11,12 +11,15 @@ permissions:
 
 jobs:
   fast:
+    # INVENTORY: integration.1.1
     uses: ojuny-project/ojuny-ci-workflows/.github/workflows/reusable-ci.yml@main
     with:
       tier: fast
       repo: nix-settings-gui
 
   nix:
+    # INVENTORY: flake.4.1
+    # INVENTORY: flake.4.2
     uses: ojuny-project/ojuny-ci-workflows/.github/workflows/reusable-ci.yml@main
     with:
       tier: nix

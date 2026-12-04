@@ -139,6 +139,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.10.6
     fn strips_the_sort_prefix_before_matching() {
         assert_eq!(category_tokens("07-System"), vec!["system"]);
         assert_eq!(category_tokens("01-Users"), vec!["users"]);
@@ -162,6 +163,16 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.10.2
+    fn breaks_a_score_tie_with_the_rule_that_has_fewer_keywords() {
+        assert_eq!(
+            pick_category_icon_name(all, "Security Desktop", &[]).as_deref(),
+            Some("security-high-symbolic")
+        );
+    }
+
+    #[test]
+    // INVENTORY: gui.10.1
     fn prefers_the_rule_with_the_most_keyword_hits() {
         assert_eq!(
             pick_category_icon_name(all, "Desktop Sound", &[]).as_deref(),
@@ -170,6 +181,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.10.3
     fn skips_rules_the_theme_does_not_have() {
         let only_users = |name: &str| name == "system-users-symbolic";
         assert_eq!(
@@ -179,6 +191,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.10.4
     fn falls_back_to_the_most_common_member_icon() {
         let members = [
             Some("first-symbolic"),
@@ -202,6 +215,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.10.5
     fn falls_back_to_the_generic_icon() {
         let only_generic = |name: &str| name == FALLBACK_CATEGORY_ICON;
         assert_eq!(

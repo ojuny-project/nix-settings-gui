@@ -673,6 +673,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: templates.3.6
     fn writes_kind_specific_templates() {
         let path = Path::new("/tmp/leaf.nix");
 

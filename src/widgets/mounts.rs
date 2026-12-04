@@ -216,9 +216,12 @@ pub(crate) fn build_mounts(record: &Record, ctx: &BuildContext) -> Editor {
         add.connect_clicked(move |_| {
             status.set_text("");
             let index = combo.selected() as usize;
-            let Some(candidate) = partitions.borrow().get(index).cloned() else {
-                status.set_text("Select a partition first.");
-                return;
+            let candidate = match add_candidate(&partitions.borrow(), index) {
+                Ok(candidate) => candidate,
+                Err(message) => {
+                    status.set_text(message);
+                    return;
+                }
             };
             let mut row = row_from_candidate(&candidate);
             let target = mountpoint.text().trim().to_string();
@@ -245,12 +248,8 @@ pub(crate) fn build_mounts(record: &Record, ctx: &BuildContext) -> Editor {
         automount.connect_clicked(move |_| {
             status.set_text("");
             let candidates = partitions.borrow().clone();
-            for candidate in candidates {
-                let row = row_from_candidate(&candidate);
-                let valid = validate_new(&row, &ui.rows.borrow()).is_ok();
-                if valid {
-                    ui.add(row);
-                }
+            for row in automount_candidates(&candidates, &ui.rows.borrow()) {
+                ui.add(row);
             }
         });
     }
@@ -266,23 +265,14 @@ pub(crate) fn build_mounts(record: &Record, ctx: &BuildContext) -> Editor {
     {
         let ui = ui.clone();
         add_tmpfs.connect_clicked(move |_| {
-            ui.edit_new(MountRow {
-                fs_type: Some("tmpfs".to_string()),
-                options_present: true,
-                ..MountRow::default()
-            });
+            ui.edit_new(synthetic_mount_row(SyntheticMount::Tmpfs));
         });
     }
     let add_bind = gtk::Button::with_label("Add bind mount");
     {
         let ui = ui.clone();
         add_bind.connect_clicked(move |_| {
-            ui.edit_new(MountRow {
-                fs_type: Some("none".to_string()),
-                options: vec!["bind".to_string()],
-                options_present: true,
-                ..MountRow::default()
-            });
+            ui.edit_new(synthetic_mount_row(SyntheticMount::Bind));
         });
     }
     let synthetic_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -935,6 +925,51 @@ fn row_from_candidate(candidate: &detect::MountCandidate) -> MountRow {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SyntheticMount {
+    Tmpfs,
+    Bind,
+}
+
+fn synthetic_mount_row(kind: SyntheticMount) -> MountRow {
+    match kind {
+        SyntheticMount::Tmpfs => MountRow {
+            fs_type: Some("tmpfs".to_string()),
+            options_present: true,
+            ..MountRow::default()
+        },
+        SyntheticMount::Bind => MountRow {
+            fs_type: Some("none".to_string()),
+            options: vec!["bind".to_string()],
+            options_present: true,
+            ..MountRow::default()
+        },
+    }
+}
+
+fn add_candidate(
+    partitions: &[detect::MountCandidate],
+    index: usize,
+) -> Result<detect::MountCandidate, &'static str> {
+    partitions
+        .get(index)
+        .cloned()
+        .ok_or("Select a partition first.")
+}
+
+fn automount_candidates(candidates: &[detect::MountCandidate], rows: &[MountRow]) -> Vec<MountRow> {
+    let mut seen = rows.to_vec();
+    let mut added = Vec::new();
+    for candidate in candidates {
+        let row = row_from_candidate(candidate);
+        if validate_new(&row, &seen).is_ok() {
+            seen.push(row.clone());
+            added.push(row);
+        }
+    }
+    added
+}
+
 fn validate_new(row: &MountRow, rows: &[MountRow]) -> Result<(), String> {
     if row.mountpoint.is_empty() {
         return Err("A mount location is required.".to_string());
@@ -995,4 +1030,100 @@ pub(crate) fn mounts_validation_error(rows: &Rc<RefCell<Vec<MountRow>>>) -> Opti
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn candidate(name: &str, fstype: &str, uuid: &str) -> detect::MountCandidate {
+        detect::MountCandidate {
+            name: name.to_string(),
+            path: format!("/dev/{name}"),
+            uuid: Some(uuid.to_string()),
+            fstype: fstype.to_string(),
+            size: Some(1024),
+            model: Some("Disk".to_string()),
+        }
+    }
+
+    fn row(mountpoint: &str, device: &str) -> MountRow {
+        MountRow {
+            mountpoint: mountpoint.to_string(),
+            device: Some(device.to_string()),
+            fs_type: Some("ext4".to_string()),
+            options: vec!["noatime".to_string()],
+            options_present: true,
+            ..MountRow::default()
+        }
+    }
+
+    #[test]
+    // INVENTORY: mounts.1.3
+    fn add_mount_with_no_partition_selected_reports_select_a_partition_first() {
+        assert_eq!(
+            add_candidate(&[], 0).unwrap_err(),
+            "Select a partition first."
+        );
+        let candidates = [candidate("sdb1", "ext4", "1111")];
+        assert_eq!(add_candidate(&candidates, 0).unwrap().name, "sdb1");
+        assert_eq!(
+            add_candidate(&candidates, 1).unwrap_err(),
+            "Select a partition first."
+        );
+    }
+
+    #[test]
+    // INVENTORY: mounts.1.4
+    fn automount_all_adds_every_candidate_whose_row_validates() {
+        let candidates = [
+            candidate("sdb1", "ext4", "1111"),
+            candidate("sdc1", "btrfs", "2222"),
+        ];
+        let added = automount_candidates(&candidates, &[]);
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0].mountpoint, "/mnt/sdb1");
+        assert_eq!(added[0].device.as_deref(), Some("/dev/disk/by-uuid/1111"));
+
+        let existing = [row("/mnt/sdc1", "/dev/sdd1")];
+        let added = automount_candidates(&candidates, &existing);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].mountpoint, "/mnt/sdb1");
+    }
+
+    #[test]
+    // INVENTORY: mounts.1.5
+    fn add_tmpfs_and_add_bind_mount_open_the_same_modal() {
+        let tmpfs = synthetic_mount_row(SyntheticMount::Tmpfs);
+        let bind = synthetic_mount_row(SyntheticMount::Bind);
+        assert!(tmpfs.mountpoint.is_empty());
+        assert!(bind.mountpoint.is_empty());
+        assert_eq!(tmpfs.fs_type.as_deref(), Some("tmpfs"));
+        assert_eq!(bind.fs_type.as_deref(), Some("none"));
+        assert_eq!(bind.options, vec!["bind".to_string()]);
+        assert!(tmpfs.options_present && bind.options_present);
+    }
+
+    #[test]
+    // INVENTORY: mounts.3.3
+    fn a_duplicate_mountpoint_is_rejected() {
+        let rows = Rc::new(RefCell::new(vec![
+            row("/mnt/data", "/dev/sdb1"),
+            row("/mnt/./data/", "/dev/sdc1"),
+        ]));
+        let error = mounts_validation_error(&rows).expect("duplicate rejected");
+        assert!(error.contains("more than one mount"), "{error}");
+    }
+
+    #[test]
+    // INVENTORY: mounts.3.4
+    fn a_device_already_mounted_elsewhere_is_rejected() {
+        let existing = [row("/mnt/data", "/dev/disk/by-uuid/1111")];
+        let candidate = row("/mnt/media", "/dev/disk/by-uuid/1111");
+        let error = validate_new(&candidate, &existing).unwrap_err();
+        assert!(error.contains("already mounted"), "{error}");
+        assert!(validate_new(&row("/mnt/other", "/dev/disk/by-uuid/2222"), &existing).is_ok());
+    }
 }

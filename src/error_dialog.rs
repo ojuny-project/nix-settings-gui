@@ -35,3 +35,65 @@ pub(crate) fn show(parent: Option<&gtk::Window>, message: &str) {
     ERROR_DIALOG.with(|slot| *slot.borrow_mut() = Some(dialog.clone()));
     dialog.present();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn current() -> Option<gtk::MessageDialog> {
+        ERROR_DIALOG.with(|slot| slot.borrow().clone())
+    }
+
+    fn message(dialog: &gtk::MessageDialog) -> Option<String> {
+        dialog.text().as_ref().map(|text| text.as_str().to_string())
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: gui.17.3
+    fn reuses_a_visible_dialog_and_replaces_its_text() {
+        if gtk::init().is_err() {
+            eprintln!("skipping error dialog check: no display");
+            return;
+        }
+        show(None, "first message");
+        let first = current().expect("dialog");
+        assert!(first.is_visible());
+        show(None, "second message");
+        let second = current().expect("dialog");
+        assert_eq!(first, second);
+        assert_eq!(message(&second).as_deref(), Some("second message"));
+        second.close();
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: gui.17.4
+    fn the_same_message_reuses_the_dialog_without_resetting_it() {
+        if gtk::init().is_err() {
+            eprintln!("skipping error dialog check: no display");
+            return;
+        }
+        show(None, "same message");
+        let first = current().expect("dialog");
+        show(None, "same message");
+        let second = current().expect("dialog");
+        assert_eq!(first, second);
+        assert_eq!(message(&second).as_deref(), Some("same message"));
+        second.close();
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: gui.17.5
+    fn a_response_closes_the_dialog() {
+        if gtk::init().is_err() {
+            eprintln!("skipping error dialog check: no display");
+            return;
+        }
+        show(None, "closable message");
+        let dialog = current().expect("dialog");
+        dialog.response(gtk::ResponseType::Close);
+        assert!(!dialog.is_visible());
+    }
+}

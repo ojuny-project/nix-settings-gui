@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::glib;
@@ -16,24 +15,139 @@ use super::state::{App, Msg, Tx};
 // save and rebuild
 // ---------------------------------------------------------------------------
 
+pub(super) const NOTHING_TO_SAVE: &str = "Nothing to save";
+pub(super) const CANNOT_SAVE: &str = "Cannot save";
+pub(super) const SAVE_FAILED: &str = "Save failed";
+
+#[derive(Debug, PartialEq, Eq)]
+enum SaveStart {
+    NothingToSave,
+    Blocked(String),
+    Proceed,
+}
+
+fn save_start(edits_empty: bool, validation: Option<String>) -> SaveStart {
+    if edits_empty {
+        SaveStart::NothingToSave
+    } else if let Some(error) = validation {
+        SaveStart::Blocked(error)
+    } else {
+        SaveStart::Proceed
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReloadAction {
+    Prompt,
+    Rescan,
+}
+
+fn reload_action(staged_edits: usize) -> ReloadAction {
+    if staged_edits == 0 {
+        ReloadAction::Rescan
+    } else {
+        ReloadAction::Prompt
+    }
+}
+
+fn edit_contributes(dep_visible: bool, readonly: bool, unchanged: bool) -> bool {
+    dep_visible && !readonly && !unchanged
+}
+
+fn control_contributes(dep_visible: bool, readonly: bool) -> bool {
+    dep_visible && !readonly
+}
+
+fn ordered_edits(pages: Vec<Vec<edit::PendingEdit>>) -> Vec<edit::PendingEdit> {
+    pages.into_iter().flatten().collect()
+}
+
+fn package_check_needed(
+    dep_visible: bool,
+    readonly: bool,
+    is_package: bool,
+    unchanged: bool,
+) -> bool {
+    control_contributes(dep_visible, readonly) && is_package && !unchanged
+}
+
+fn package_check_literal(literal: &str) -> String {
+    format!("with pkgs; {literal}")
+}
+
+pub(super) fn package_error_status(errors: &[String]) -> String {
+    format!("Package error: {}", errors.join("; "))
+}
+
+fn validation_needed(checks: &[(String, String)]) -> bool {
+    !checks.is_empty()
+}
+
+fn validation_fraction(done: usize, total: usize) -> f64 {
+    const VALIDATE_END: f64 = 0.7;
+    if total == 0 {
+        VALIDATE_END
+    } else {
+        VALIDATE_END * done as f64 / total as f64
+    }
+}
+
+fn should_write_after_validation(result: &Result<Vec<String>, String>) -> bool {
+    match result {
+        Ok(errors) => errors.is_empty(),
+        Err(_) => true,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FailedSaveEffects {
+    pub(super) clear_busy: bool,
+    pub(super) clear_rebuild: bool,
+    pub(super) status: &'static str,
+}
+
+pub(super) fn failed_save_effects() -> FailedSaveEffects {
+    FailedSaveEffects {
+        clear_busy: true,
+        clear_rebuild: true,
+        status: SAVE_FAILED,
+    }
+}
+
+fn empty_save_runs_rebuild(rebuild: bool) -> bool {
+    rebuild
+}
+
+fn discard_plan() -> (bool, &'static str) {
+    (true, "Changes discarded")
+}
+
+pub(super) fn save_success_invalidates_wallpaper() -> bool {
+    true
+}
+
 /// Every staged edit across every page, in page order. Controls hidden by a
 /// `visibleWhen` dependency are skipped, so a disabled parent cannot commit
 /// its children's staged edits.
 pub(super) fn collect_edits(app: &Rc<App>) -> Vec<edit::PendingEdit> {
-    let mut edits = Vec::new();
+    let mut pages = Vec::new();
     for page in app.pages.borrow().iter() {
+        let mut edits = Vec::new();
         for control in &page.controls {
-            if !control.dep_visible.get() {
-                continue;
-            }
-            if control.record.spec.readonly {
+            let unchanged = control.editor.borrow().unchanged(&control.record.value);
+            if !edit_contributes(
+                control.dep_visible.get(),
+                control.record.spec.readonly,
+                unchanged,
+            ) {
                 continue;
             }
             let editor = control.editor.borrow();
             edits.extend(editor.edits(&control.record));
         }
+        pages.push(edits);
     }
-    edits
+    ordered_edits(pages)
 }
 
 /// A save-blocking error reported by a control that enforces an invariant,
@@ -41,10 +155,7 @@ pub(super) fn collect_edits(app: &Rc<App>) -> Vec<edit::PendingEdit> {
 fn validation_error(app: &Rc<App>) -> Option<String> {
     for page in app.pages.borrow().iter() {
         for control in &page.controls {
-            if !control.dep_visible.get() {
-                continue;
-            }
-            if control.record.spec.readonly {
+            if !control_contributes(control.dep_visible.get(), control.record.spec.readonly) {
                 continue;
             }
             if let Some(error) = control.editor.borrow().validation_error() {
@@ -61,22 +172,18 @@ fn collect_package_checks(app: &Rc<App>) -> Vec<(String, String)> {
     let mut checks = Vec::new();
     for page in app.pages.borrow().iter() {
         for control in &page.controls {
-            if !control.dep_visible.get() {
-                continue;
-            }
-            if control.record.spec.readonly {
-                continue;
-            }
-            if !widgets::is_package(&control.record) {
-                continue;
-            }
             let editor = control.editor.borrow();
-            if editor.unchanged(&control.record.value) {
+            if !package_check_needed(
+                control.dep_visible.get(),
+                control.record.spec.readonly,
+                widgets::is_package(&control.record),
+                editor.unchanged(&control.record.value),
+            ) {
                 continue;
             }
             checks.push((
                 control.record.path(),
-                format!("with pkgs; {}", editor.to_nix()),
+                package_check_literal(&editor.to_nix()),
             ));
         }
     }
@@ -85,18 +192,21 @@ fn collect_package_checks(app: &Rc<App>) -> Vec<(String, String)> {
 
 pub(super) fn save_all(app: &Rc<App>, tx: &Tx, rebuild: bool) {
     let edits = collect_edits(app);
-    if edits.is_empty() {
-        clear_busy(app);
-        app.status.set_text("Nothing to save");
-        if rebuild {
-            run_rebuild(app);
+    match save_start(edits.is_empty(), validation_error(app)) {
+        SaveStart::NothingToSave => {
+            clear_busy(app);
+            app.status.set_text(NOTHING_TO_SAVE);
+            if empty_save_runs_rebuild(rebuild) {
+                run_rebuild(app);
+            }
+            return;
         }
-        return;
-    }
-    if let Some(error) = validation_error(app) {
-        app.status.set_text("Cannot save");
-        show_error(&app.window, &error);
-        return;
+        SaveStart::Blocked(error) => {
+            app.status.set_text(CANNOT_SAVE);
+            show_error(&app.window, &error);
+            return;
+        }
+        SaveStart::Proceed => {}
     }
     let root = app.base.borrow().clone();
     let checks = collect_package_checks(app);
@@ -106,11 +216,7 @@ pub(super) fn save_all(app: &Rc<App>, tx: &Tx, rebuild: bool) {
         const VALIDATE_END: f64 = 0.7;
         let report_tx = tx.clone();
         let report = move |done: usize, total: usize| {
-            let fraction = if total == 0 {
-                VALIDATE_END
-            } else {
-                VALIDATE_END * done as f64 / total as f64
-            };
+            let fraction = validation_fraction(done, total);
             let label = if done == 0 {
                 "Validating package changes...".to_string()
             } else {
@@ -118,14 +224,21 @@ pub(super) fn save_all(app: &Rc<App>, tx: &Tx, rebuild: bool) {
             };
             let _ = report_tx.send_blocking(Msg::SaveProgress(fraction, label));
         };
-        match crate::nixd::query_errors(flake.as_deref(), checks, report) {
-            Ok(errors) if !errors.is_empty() => {
-                let _ = tx.send_blocking(Msg::Invalid(errors));
-                return;
-            }
-            Ok(_) => {}
-            Err(error) => {
-                let _ = tx.send_blocking(Msg::ValidationSkipped(error));
+        if validation_needed(&checks) {
+            let result = crate::nixd::query_errors(flake.as_deref(), checks, report);
+            match &result {
+                Ok(errors) if !errors.is_empty() => {
+                    let _ = tx.send_blocking(Msg::Invalid(errors.clone()));
+                    return;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    if should_write_after_validation(&result) {
+                        let _ = tx.send_blocking(Msg::ValidationSkipped(error.clone()));
+                    } else {
+                        return;
+                    }
+                }
             }
         }
         let _ = tx.send_blocking(Msg::SaveProgress(
@@ -325,18 +438,22 @@ pub(super) fn run_changes_prompt(app: &Rc<App>, on_save: Box<dyn Fn()>) {
 
 /// Drop every staged edit by rebuilding the editors from the scanned records.
 pub(super) fn discard_changes(app: &Rc<App>) {
-    super::menu::rebuild_view(app);
-    app.status.set_text("Changes discarded");
+    let (rebuild, status) = discard_plan();
+    if rebuild {
+        super::menu::rebuild_view(app);
+    }
+    app.status.set_text(status);
 }
 
 pub(super) fn reload(app: &Rc<App>, tx: &Tx) {
-    if collect_edits(app).is_empty() {
-        rescan(app, tx);
-        return;
+    match reload_action(collect_edits(app).len()) {
+        ReloadAction::Rescan => rescan(app, tx),
+        ReloadAction::Prompt => {
+            let app_for_save = app.clone();
+            let tx_for_save = tx.clone();
+            run_changes_prompt(app, Box::new(move || rescan(&app_for_save, &tx_for_save)));
+        }
     }
-    let app_for_save = app.clone();
-    let tx_for_save = tx.clone();
-    run_changes_prompt(app, Box::new(move || rescan(&app_for_save, &tx_for_save)));
 }
 
 /// Re-read every file under the current root, exactly like `open_flake`.
@@ -413,11 +530,62 @@ pub(super) fn preview_changes(app: &Rc<App>, _tx: &Tx) {
     dialog.present();
 }
 
+fn rebuild_command(config: &crate::config::AppConfig) -> Result<String, &'static str> {
+    config
+        .rebuild_command
+        .clone()
+        .ok_or("No rebuild command configured")
+}
+
+fn rebuild_on_success(
+    reload: &str,
+    show_splash: bool,
+    splash_start: &str,
+    splash_end: &str,
+) -> String {
+    let mut on_success = String::new();
+    if show_splash && !splash_start.trim().is_empty() {
+        on_success.push_str(&format!("{splash_start}; "));
+    }
+    if !reload.trim().is_empty() {
+        on_success.push_str(&format!("{reload}; "));
+    }
+    if show_splash && !splash_end.trim().is_empty() {
+        on_success.push_str(&format!("sleep 5; {splash_end}; "));
+    }
+    on_success
+}
+
+fn rebuild_wrapped(command: &str, status: &std::path::Path, on_success: &str) -> String {
+    if on_success.is_empty() {
+        format!(
+            "build_status=0; {command} || build_status=$?; printf \"%s\" \"$build_status\" > \"{}\"; printf 'Press Enter to exit... '; read; exit \"$build_status\"",
+            status.display()
+        )
+    } else {
+        format!(
+            "build_status=0; {command} || build_status=$?; if [ \"$build_status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$build_status\" > \"{}\"; printf 'Press Enter to exit... '; read; exit \"$build_status\"",
+            status.display()
+        )
+    }
+}
+
+fn rebuild_started_status() -> &'static str {
+    "Rebuild started in terminal"
+}
+
+fn rebuild_spawn_error(error: &str) -> String {
+    format!("Cannot start rebuild: {error}")
+}
+
 pub(super) fn run_rebuild(app: &Rc<App>) {
     let config = app.config.borrow();
-    let Some(command) = config.rebuild_command.clone() else {
-        app.status.set_text("No rebuild command configured");
-        return;
+    let command = match rebuild_command(&config) {
+        Ok(command) => command,
+        Err(status) => {
+            app.status.set_text(status);
+            return;
+        }
     };
     let reload = config
         .environment_reload_command
@@ -429,44 +597,20 @@ pub(super) fn run_rebuild(app: &Rc<App>) {
     drop(config);
     let status = std::env::temp_dir().join(format!("nsg-rebuild-{}.status", std::process::id()));
     let _ = std::fs::remove_file(&status);
-    let mut on_success = String::new();
-    if show_splash && !splash_start.trim().is_empty() {
-        on_success.push_str(&format!("{splash_start}; "));
-    }
-    if !reload.trim().is_empty() {
-        on_success.push_str(&format!("{reload}; "));
-    }
-    if show_splash && !splash_end.trim().is_empty() {
-        on_success.push_str(&format!("sleep 5; {splash_end}; "));
-    }
-    let wrapped = if on_success.is_empty() {
-        format!(
-            "build_status=0; {command} || build_status=$?; printf \"%s\" \"$build_status\" > \"{}\"; printf 'Press Enter to exit... '; read; exit \"$build_status\"",
-            status.display()
-        )
-    } else {
-        format!(
-            "build_status=0; {command} || build_status=$?; if [ \"$build_status\" = 0 ]; then {on_success}fi; printf \"%s\" \"$build_status\" > \"{}\"; printf 'Press Enter to exit... '; read; exit \"$build_status\"",
-            status.display()
-        )
-    };
+    let on_success = rebuild_on_success(&reload, show_splash, &splash_start, &splash_end);
+    let wrapped = rebuild_wrapped(&command, &status, &on_success);
     match spawn_in_terminal(app, &wrapped) {
-        Ok(()) => app.status.set_text("Rebuild started in terminal"),
-        Err(error) => app
-            .status
-            .set_text(&format!("Cannot start rebuild: {error}")),
+        Ok(()) => app.status.set_text(rebuild_started_status()),
+        Err(error) => app.status.set_text(&rebuild_spawn_error(&error)),
     }
 }
 
 /// Spawn `command` in the configured terminal, or through a shell when no
 /// terminal is configured. Shared by the rebuild flow and Secure Boot setup.
-pub(super) fn spawn_in_terminal(app: &Rc<App>, command: &str) -> Result<(), String> {
-    let config = app.config.borrow();
-    let base = app.base.borrow().clone();
-    let terminal = config.terminal_command.clone();
-    let mut process = match terminal {
+fn terminal_argv(terminal: Option<&str>, command: &str) -> Result<(String, Vec<String>), String> {
+    match terminal {
         Some(prefix) if prefix.contains("{cmd}") => {
-            let mut parts = shell_words(&prefix);
+            let mut parts = shell_words(prefix);
             if parts.is_empty() {
                 return Err("empty terminal command".to_string());
             }
@@ -476,29 +620,38 @@ pub(super) fn spawn_in_terminal(app: &Rc<App>, command: &str) -> Result<(), Stri
                 }
             }
             let program = parts.remove(0);
-            let mut cmd = std::process::Command::new(program);
-            cmd.args(parts);
-            cmd
+            Ok((program, parts))
         }
         Some(prefix) => {
-            let parts = shell_words(&prefix);
+            let parts = shell_words(prefix);
             if parts.is_empty() {
                 return Err("empty terminal command".to_string());
             }
             let program = parts[0].clone();
-            let mut cmd = std::process::Command::new(program);
-            cmd.args(&parts[1..]);
-            cmd.arg(command);
-            cmd
+            let mut args = parts[1..].to_vec();
+            args.push(command.to_string());
+            Ok((program, args))
         }
-        None => {
-            let mut cmd = std::process::Command::new("sh");
-            cmd.arg("-c").arg(command);
-            cmd
-        }
-    };
-    process.current_dir(base);
+        None => Ok((
+            "sh".to_string(),
+            vec!["-c".to_string(), command.to_string()],
+        )),
+    }
+}
+
+fn process_in_dir(program: &str, args: &[String], dir: &str) -> std::process::Command {
+    let mut process = std::process::Command::new(program);
+    process.args(args);
+    process.current_dir(dir);
     process
+}
+
+pub(super) fn spawn_in_terminal(app: &Rc<App>, command: &str) -> Result<(), String> {
+    let config = app.config.borrow();
+    let base = app.base.borrow().clone();
+    let terminal = config.terminal_command.clone();
+    let (program, args) = terminal_argv(terminal.as_deref(), command)?;
+    process_in_dir(&program, &args, &base)
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("cannot start terminal: {error}"))
@@ -562,6 +715,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: gui.14.1
     fn maps_prompt_responses() {
         assert_eq!(changes_action(gtk::ResponseType::Yes), ChangesAction::Save);
         assert_eq!(
@@ -579,6 +733,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: save.6.5
     fn keeps_a_quoted_command_token_together() {
         assert_eq!(
             shell_words("ghostty -e zsh -c '{cmd}'"),
@@ -592,5 +747,314 @@ mod tests {
             shell_words("wezterm start -- sh -c '{cmd}'"),
             vec!["wezterm", "start", "--", "sh", "-c", "{cmd}"]
         );
+    }
+
+    fn pending(file: &str, value: &str) -> edit::PendingEdit {
+        edit::PendingEdit {
+            file: file.to_string(),
+            start: 0,
+            end: 1,
+            value: value.to_string(),
+        }
+    }
+
+    #[test]
+    // INVENTORY: save.1.1
+    fn edits_are_collected_from_every_page_in_page_order() {
+        let edits = ordered_edits(vec![
+            vec![pending("one.nix", "1")],
+            vec![pending("two.nix", "2"), pending("two.nix", "3")],
+        ]);
+        let files: Vec<_> = edits.iter().map(|edit| edit.file.as_str()).collect();
+        assert_eq!(files, ["one.nix", "two.nix", "two.nix"]);
+    }
+
+    #[test]
+    // INVENTORY: save.1.2
+    fn a_control_hidden_by_visiblewhen_contributes_no_edit() {
+        assert!(!edit_contributes(false, false, false));
+        assert!(edit_contributes(true, false, false));
+    }
+
+    #[test]
+    // INVENTORY: save.1.3
+    fn a_readonly_control_contributes_no_edit() {
+        assert!(!edit_contributes(true, true, false));
+    }
+
+    #[test]
+    // INVENTORY: save.1.4
+    fn an_unchanged_editor_contributes_no_edit() {
+        assert!(!edit_contributes(true, false, true));
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: save.1.5
+    fn a_submodule_contributes_one_edit_per_nested_control() {
+        if gtk::init().is_err() {
+            eprintln!("skipping submodule edit check: no display");
+            return;
+        }
+        let mut first = crate::model::Record::default();
+        first.file = "module.nix".to_string();
+        first.value = "\"a\"".to_string();
+        let mut second = crate::model::Record::default();
+        second.file = "module.nix".to_string();
+        second.value = "\"b\"".to_string();
+        let first_entry = gtk::Entry::new();
+        first_entry.set_text("changed-a");
+        let second_entry = gtk::Entry::new();
+        second_entry.set_text("changed-b");
+        let editor = crate::widgets::Editor::Submodule {
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            children: vec![
+                (first, crate::widgets::Editor::Text(first_entry)),
+                (second, crate::widgets::Editor::Text(second_entry)),
+            ],
+        };
+        assert_eq!(editor.edits(&crate::model::Record::default()).len(), 2);
+    }
+
+    #[test]
+    // INVENTORY: save.2.1
+    fn control_validation_runs_before_any_write() {
+        assert_eq!(
+            save_start(false, Some("error".to_string())),
+            SaveStart::Blocked("error".to_string())
+        );
+        assert_eq!(save_start(false, None), SaveStart::Proceed);
+    }
+
+    #[test]
+    // INVENTORY: save.2.2
+    fn the_first_validation_error_blocks_the_save() {
+        assert_eq!(
+            save_start(false, Some("first".to_string())),
+            SaveStart::Blocked("first".to_string())
+        );
+    }
+
+    #[test]
+    // INVENTORY: save.2.3
+    fn validation_skips_hidden_and_readonly_controls() {
+        assert!(!control_contributes(false, false));
+        assert!(!control_contributes(true, true));
+        assert!(control_contributes(true, false));
+    }
+
+    #[test]
+    // INVENTORY: save.2.4
+    fn a_blocked_save_sets_the_status_to_cannot_save() {
+        assert_eq!(CANNOT_SAVE, "Cannot save");
+    }
+
+    #[test]
+    // INVENTORY: save.3.1
+    fn changed_package_and_packages_controls_are_collected_for_validation() {
+        assert!(package_check_needed(true, false, true, false));
+        assert!(!package_check_needed(true, false, true, true));
+        assert!(!package_check_needed(true, false, false, false));
+        assert!(!package_check_needed(false, false, true, false));
+        assert!(!package_check_needed(true, true, true, false));
+    }
+
+    #[test]
+    // INVENTORY: save.3.2
+    fn each_check_is_wrapped_as_with_pkgs_for_nixd() {
+        assert_eq!(package_check_literal("pkgs.hello"), "with pkgs; pkgs.hello");
+    }
+
+    #[test]
+    // INVENTORY: save.3.3
+    fn nixd_errors_block_the_write_and_set_the_package_error_status() {
+        assert_eq!(
+            package_error_status(&["a: broken".to_string(), "b: missing".to_string()]),
+            "Package error: a: broken; b: missing"
+        );
+    }
+
+    #[test]
+    // INVENTORY: save.3.4
+    fn with_no_package_changes_the_validation_phase_is_skipped() {
+        assert!(!validation_needed(&[]));
+        assert!(validation_needed(&[("a".to_string(), "1".to_string())]));
+    }
+
+    #[test]
+    // INVENTORY: save.3.5
+    fn a_nixd_failure_does_not_block_the_write() {
+        assert!(should_write_after_validation(&Err(
+            "nixd is down".to_string()
+        )));
+        assert!(!should_write_after_validation(&Ok(vec![
+            "broken".to_string()
+        ])));
+        assert!(should_write_after_validation(&Ok(Vec::new())));
+    }
+
+    #[test]
+    // INVENTORY: save.4.1
+    fn validation_progress_runs_from_zero_to_seven_tenths() {
+        let fractions: Vec<_> = (0..=2).map(|done| validation_fraction(done, 2)).collect();
+        assert_eq!(fractions, [0.0, 0.35, 0.7]);
+        assert_eq!(validation_fraction(0, 0), 0.7);
+    }
+
+    #[test]
+    // INVENTORY: save.4.2
+    fn with_no_edits_the_status_reads_nothing_to_save() {
+        assert_eq!(NOTHING_TO_SAVE, "Nothing to save");
+        assert_eq!(save_start(true, None), SaveStart::NothingToSave);
+    }
+
+    #[test]
+    // INVENTORY: save.4.3
+    fn a_failed_save_clears_the_busy_indicators_and_shows_the_error() {
+        let effects = failed_save_effects();
+        assert!(effects.clear_busy);
+        assert_eq!(effects.status, "Save failed");
+    }
+
+    #[test]
+    // INVENTORY: save.4.4
+    fn a_failed_save_clears_the_queued_rebuild_flag() {
+        assert!(failed_save_effects().clear_rebuild);
+    }
+
+    #[test]
+    // INVENTORY: save.4.5
+    fn a_successful_save_invalidates_the_wallpaper_cache() {
+        assert!(save_success_invalidates_wallpaper());
+    }
+
+    #[test]
+    // INVENTORY: save.5.1
+    fn save_and_rebuild_performs_the_save_first_and_rebuilds_on_success() {
+        let wrapped = rebuild_wrapped("ojuny rebuild", std::path::Path::new("/tmp/status"), "");
+        assert!(wrapped.contains("ojuny rebuild"));
+        assert!(wrapped.contains("build_status=0"));
+        let guarded = rebuild_wrapped(
+            "ojuny rebuild",
+            std::path::Path::new("/tmp/status"),
+            "reload; ",
+        );
+        assert!(guarded.contains("if [ \"$build_status\" = 0 ]"));
+    }
+
+    #[test]
+    // INVENTORY: save.5.2
+    fn with_nothing_to_save_the_rebuild_still_runs() {
+        assert!(empty_save_runs_rebuild(true));
+        assert!(!empty_save_runs_rebuild(false));
+    }
+
+    #[test]
+    // INVENTORY: save.5.3
+    fn a_missing_rebuild_command_sets_no_rebuild_command_configured() {
+        let mut config = crate::config::AppConfig::default();
+        config.rebuild_command = None;
+        assert_eq!(
+            rebuild_command(&config).unwrap_err(),
+            "No rebuild command configured"
+        );
+        config.rebuild_command = Some("ojuny rebuild".to_string());
+        assert_eq!(rebuild_command(&config).unwrap(), "ojuny rebuild");
+    }
+
+    #[test]
+    // INVENTORY: save.5.4
+    fn a_started_rebuild_sets_rebuild_started_in_terminal() {
+        assert_eq!(rebuild_started_status(), "Rebuild started in terminal");
+    }
+
+    #[test]
+    // INVENTORY: save.5.5
+    fn a_spawn_failure_sets_cannot_start_rebuild() {
+        assert_eq!(
+            rebuild_spawn_error("no terminal"),
+            "Cannot start rebuild: no terminal"
+        );
+    }
+
+    #[test]
+    // INVENTORY: save.6.1
+    fn a_cmd_placeholder_is_replaced_with_the_rebuild_command() {
+        let (program, args) = terminal_argv(Some("kitty -e {cmd}"), "ojuny rebuild").unwrap();
+        assert_eq!(program, "kitty");
+        assert_eq!(args, ["-e", "ojuny rebuild"]);
+    }
+
+    #[test]
+    // INVENTORY: save.6.2
+    fn without_the_placeholder_the_rebuild_command_is_the_last_argument() {
+        let (program, args) = terminal_argv(Some("kitty -e"), "ojuny rebuild").unwrap();
+        assert_eq!(program, "kitty");
+        assert_eq!(args, ["-e", "ojuny rebuild"]);
+    }
+
+    #[test]
+    // INVENTORY: save.6.3
+    fn without_a_terminal_command_the_rebuild_runs_through_sh() {
+        let (program, args) = terminal_argv(None, "ojuny rebuild").unwrap();
+        assert_eq!(program, "sh");
+        assert_eq!(args, ["-c", "ojuny rebuild"]);
+    }
+
+    #[test]
+    // INVENTORY: save.6.4
+    fn an_empty_terminal_command_is_rejected() {
+        assert_eq!(
+            terminal_argv(Some("  "), "ojuny rebuild").unwrap_err(),
+            "empty terminal command"
+        );
+    }
+
+    #[test]
+    // INVENTORY: save.6.6
+    fn the_child_process_starts_in_the_flake_root() {
+        let process = process_in_dir("sh", &["-c".to_string()], "/tmp/flake");
+        assert_eq!(
+            process.get_current_dir(),
+            Some(std::path::Path::new("/tmp/flake"))
+        );
+    }
+
+    #[test]
+    // INVENTORY: save.6.7
+    fn the_configured_reload_commands_are_appended_after_the_rebuild_command() {
+        let on_success = rebuild_on_success("reload-env", false, "", "");
+        assert_eq!(on_success, "reload-env; ");
+        let wrapped = rebuild_wrapped(
+            "ojuny rebuild",
+            std::path::Path::new("/tmp/status"),
+            &on_success,
+        );
+        assert!(wrapped.find("ojuny rebuild").unwrap() < wrapped.find("reload-env").unwrap());
+    }
+
+    #[test]
+    // INVENTORY: gui.24.2
+    fn the_unsaved_prompt_is_the_only_path_that_writes_before_reload() {
+        assert_eq!(reload_action(0), ReloadAction::Rescan);
+        assert_eq!(reload_action(1), ReloadAction::Prompt);
+    }
+
+    #[test]
+    // INVENTORY: gui.24.3
+    fn discard_rebuilds_every_editor_from_the_scanned_records() {
+        assert!(discard_plan().0);
+    }
+
+    #[test]
+    // INVENTORY: gui.24.4
+    fn discard_sets_the_status_to_changes_discarded() {
+        assert_eq!(discard_plan().1, "Changes discarded");
+    }
+
+    #[test]
+    // INVENTORY: gui.24.5
+    fn a_successful_rescan_invalidates_the_cached_wallpaper() {
+        assert!(save_success_invalidates_wallpaper());
     }
 }

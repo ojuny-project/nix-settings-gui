@@ -3,7 +3,68 @@
 use std::fs;
 use std::path::Path;
 
+use serde::Deserialize;
 use serde_yaml::Value;
+
+#[derive(Debug, Default, Deserialize)]
+pub struct StyleManifest {
+    #[serde(default)]
+    pub fonts: Vec<FontEntry>,
+    #[serde(default)]
+    pub icons: Vec<ThemeEntry>,
+    #[serde(default)]
+    pub cursors: Vec<ThemeEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FontEntry {
+    pub label: String,
+    pub value: String,
+    pub package: String,
+    pub preview: String,
+    #[serde(default)]
+    pub monospace: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ThemeEntry {
+    pub label: String,
+    pub value: String,
+    pub package: String,
+    pub previews: Vec<String>,
+    #[serde(default)]
+    pub variant: String,
+}
+
+pub fn load_style_manifest(path: &Path) -> StyleManifest {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn scheme_warning(dir: Option<&str>, has_schemes: bool) -> Option<String> {
+    match (dir, has_schemes) {
+        (None, _) => Some("TINTED_SCHEMES_DIR unset; theme page will be a text field".to_string()),
+        (Some(dir), false) => Some(format!("{dir} yielded no base16 schemes; check layout")),
+        _ => None,
+    }
+}
+
+pub fn sorted_deduped(mut schemes: Vec<(String, [String; 16])>) -> Vec<(String, [String; 16])> {
+    schemes.sort_by(|a, b| a.0.cmp(&b.0));
+    schemes.dedup_by(|a, b| a.0 == b.0);
+    schemes
+}
+
+pub fn rerun_directives(style_dir: &Path) -> Vec<String> {
+    let manifest = style_dir.join("manifest.json");
+    vec![
+        "cargo:rerun-if-env-changed=TINTED_SCHEMES_DIR".to_string(),
+        format!("cargo:rerun-if-changed={}", style_dir.display()),
+        format!("cargo:rerun-if-changed={}", manifest.display()),
+    ]
+}
 
 /// Recursively collect every base16 scheme under `dir`.
 pub fn collect(dir: &Path, out: &mut Vec<(String, [String; 16])>) {

@@ -101,6 +101,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.4.5
     fn decodes_argb_to_rgba() {
         let decoded = decode(&cursor_file(24, 1, 1, 0x80102030)).unwrap();
         assert_eq!(decoded.width, 1);
@@ -109,6 +110,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.4.3
     fn rejects_bad_magic_and_truncated_files() {
         assert!(decode(b"nope").is_none());
         assert!(decode(b"Xcur").is_none());
@@ -118,6 +120,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.4.4
     fn prefers_the_largest_size_up_to_the_cap() {
         let header = 16u32;
         let count = 2u32;

@@ -37,7 +37,7 @@ use dialogs::{open_add_file, open_configure};
 use enrich::query_current_page;
 use git::start_git_sync;
 use menu::{apply_page_pattern, ensure_page, open_flake, rebuild_menu_list, rebuild_view};
-use pump::{handle_msg, populate_flakes};
+use pump::{handle_msg, populate_flakes, NO_FLAKE_STATUS};
 use save::{collect_edits, discard_changes, preview_changes, reload, run_changes_prompt, save_all};
 use state::{App, Msg, PackageService, PluginRegistryState, Tx};
 
@@ -70,6 +70,27 @@ pub(super) fn preference_row(label: &str, tooltip: &str, switch: &gtk::Switch) -
     row
 }
 
+/// Pick a non-blank `--descriptors` value before a non-blank environment value.
+pub(crate) fn resolve_descriptor_path(flag: Option<&str>, env: Option<&str>) -> Option<String> {
+    flag.filter(|path| !path.trim().is_empty())
+        .or_else(|| env.filter(|path| !path.trim().is_empty()))
+        .map(str::to_string)
+}
+
+/// Load the selected descriptor file, reporting a read or validation error
+/// without failing the rest of the UI.
+pub(crate) fn load_descriptors(
+    path: Option<&str>,
+) -> (Vec<crate::descriptors::Descriptor>, Option<String>) {
+    match path {
+        Some(path) => match crate::descriptors::load(path) {
+            Ok(descriptors) => (descriptors, None),
+            Err(error) => (Vec::new(), Some(error)),
+        },
+        None => (Vec::new(), None),
+    }
+}
+
 fn build_ui(
     app: &adw::Application,
     tx: &Tx,
@@ -78,21 +99,10 @@ fn build_ui(
     view: Option<ViewMode>,
 ) -> Rc<App> {
     let loaded_config = AppConfig::load();
-    let view_mode = view.unwrap_or(loaded_config.view_mode);
-    let descriptor_path = descriptors_path
-        .filter(|path| !path.trim().is_empty())
-        .or_else(|| {
-            std::env::var(crate::descriptors::ENV_VAR)
-                .ok()
-                .filter(|path| !path.trim().is_empty())
-        });
-    let (descriptors, descriptor_error) = match descriptor_path.as_deref() {
-        Some(path) => match crate::descriptors::load(path) {
-            Ok(descriptors) => (descriptors, None),
-            Err(error) => (Vec::new(), Some(error)),
-        },
-        None => (Vec::new(), None),
-    };
+    let view_mode = crate::config::effective_view_mode(view, loaded_config.view_mode);
+    let env_path = std::env::var(crate::descriptors::ENV_VAR).ok();
+    let descriptor_path = resolve_descriptor_path(descriptors_path.as_deref(), env_path.as_deref());
+    let (descriptors, descriptor_error) = load_descriptors(descriptor_path.as_deref());
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
         ".search-hit { outline: 2px solid @accent_color; border-radius: 6px; }\n\
@@ -854,8 +864,7 @@ fn ensure_ui(
     if let Some(path) = populate_flakes(&ui) {
         open_flake(&ui, tx, &path);
     } else {
-        ui.status
-            .set_text("No flake found; use Configure to set a path");
+        ui.status.set_text(NO_FLAKE_STATUS);
     }
     ui
 }
@@ -945,6 +954,7 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
+    // INVENTORY: cli.6.3
     fn drops_a_forwarded_program_name() {
         let args = forwarded_args(vec![
             OsString::from("/usr/bin/nix-settings-gui"),
@@ -955,14 +965,97 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: cli.6.4
     fn drops_a_forwarded_symlink_name() {
         let args = forwarded_args(vec![OsString::from("nsg"), OsString::from("--page")]);
         assert_eq!(args, vec!["--page".to_string()]);
     }
 
     #[test]
+    // INVENTORY: cli.6.5
     fn keeps_flags_when_the_program_name_is_absent() {
         let args = forwarded_args(vec![OsString::from("--page"), OsString::from("Theme")]);
         assert_eq!(args, vec!["--page".to_string(), "Theme".to_string()]);
+    }
+
+    // INVENTORY: descriptors.1.1
+    #[test]
+    fn t_descriptors_1_1_a_descriptors_path_is_loaded() {
+        assert_eq!(
+            super::resolve_descriptor_path(Some("/tmp/descriptors.json"), None).as_deref(),
+            Some("/tmp/descriptors.json")
+        );
+    }
+
+    // INVENTORY: descriptors.1.2
+    #[test]
+    fn t_descriptors_1_2_nsg_descriptors_is_used_when_the_flag() {
+        assert_eq!(
+            super::resolve_descriptor_path(None, Some("/tmp/env.json")).as_deref(),
+            Some("/tmp/env.json")
+        );
+    }
+
+    // INVENTORY: descriptors.1.3
+    #[test]
+    fn t_descriptors_1_3_a_flag_path_wins_over_the_environment() {
+        assert_eq!(
+            super::resolve_descriptor_path(Some("/tmp/flag.json"), Some("/tmp/env.json"))
+                .as_deref(),
+            Some("/tmp/flag.json")
+        );
+    }
+
+    // INVENTORY: cli.3.4
+    #[test]
+    fn t_cli_3_4_a_flag_path_wins_over_nsg_descriptors() {
+        assert_eq!(
+            super::resolve_descriptor_path(Some("/tmp/flag.json"), Some("/tmp/env.json"))
+                .as_deref(),
+            Some("/tmp/flag.json")
+        );
+    }
+
+    // INVENTORY: cli.3.5
+    #[test]
+    fn t_cli_3_5_an_empty_flag_value_falls_back_to() {
+        assert_eq!(
+            super::resolve_descriptor_path(Some("  "), Some("/tmp/env.json")).as_deref(),
+            Some("/tmp/env.json")
+        );
+    }
+
+    // INVENTORY: cli.3.6
+    #[test]
+    fn t_cli_3_6_an_empty_environment_value_is_treated_as() {
+        assert!(super::resolve_descriptor_path(None, Some(" ")).is_none());
+        assert!(super::resolve_descriptor_path(Some(""), Some("")).is_none());
+    }
+
+    // INVENTORY: descriptors.1.4
+    #[test]
+    fn t_descriptors_1_4_an_empty_flag_value_is_ignored() {
+        assert_eq!(
+            super::resolve_descriptor_path(Some("  "), Some("/tmp/env.json")).as_deref(),
+            Some("/tmp/env.json")
+        );
+    }
+
+    // INVENTORY: descriptors.1.5
+    #[test]
+    fn t_descriptors_1_5_with_neither_source_the_feature_is_inert() {
+        assert_eq!(super::resolve_descriptor_path(None, None), None);
+        let (descriptors, error) = super::load_descriptors(None);
+        assert!(descriptors.is_empty());
+        assert!(error.is_none());
+    }
+
+    // INVENTORY: descriptors.1.6
+    #[test]
+    fn t_descriptors_1_6_a_load_failure_is_reported_in_the() {
+        let (descriptors, error) =
+            super::load_descriptors(Some("/nonexistent/nsg/descriptors.json"));
+        assert!(descriptors.is_empty());
+        assert!(error.unwrap().contains("cannot read descriptor file"));
     }
 }

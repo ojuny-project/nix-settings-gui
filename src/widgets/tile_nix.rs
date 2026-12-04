@@ -185,6 +185,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.3.2
     fn tiles_nix_round_trips_bar_left_list() {
         let expected = "{ workspaceSwitcher = { enabled = true; _order = 10; showOccupiedWorkspacesOnly = true; showWorkspaceIndex = true; showWorkspacePadding = true; workspacePaddingCount = 5; dwlShowAllTags = false; }; layout = { enabled = true; _order = 20; }; launcherButton = { enabled = true; _order = 30; }; focusedWindow = { enabled = true; _order = 40; }; }";
         let source = "{ workspaceSwitcher = { enabled = true; _order = 10; showOccupiedWorkspacesOnly = true; showWorkspaceIndex = true; showWorkspacePadding = true; workspacePaddingCount = 5; dwlShowAllTags = false; }; layout = { enabled = true; _order = 20; }; launcherButton = { enabled = true; _order = 30; }; focusedWindow = { enabled = true; _order = 40; }; offWidget = { enabled = false; _order = 50; }; }";
@@ -215,6 +216,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.3.6
     fn tiles_nix_preserves_disabled_entries() {
         let entries = vec![
             TileEmit {
@@ -247,6 +249,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.4.2
+    // INVENTORY: ojuny.4.3
     fn tiles_nix_emits_dock_keys_in_order() {
         let expected = "{ dockLauncher = { enabled = true; _order = 10; }; appsDock = { enabled = true; _order = 20; }; dockTrash = { enabled = true; _order = 30; }; }";
         let source = "{ dockLauncher = { enabled = true; _order = 10; }; appsDock = { enabled = true; _order = 20; }; dockTrash = { enabled = true; _order = 30; }; offDock = { enabled = false; _order = 40; }; }";
@@ -273,6 +277,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.9.1
+    // INVENTORY: dsl.9.2
+    // INVENTORY: scan.14.1
     fn scans_widget_presets_from_template() {
         use rowan::ast::AstNode;
         let bar_path = template_file("modules/backend/04-gui/16-bar-widget-catalog.nix");
@@ -303,5 +310,18 @@ mod tests {
             panic!("02-dock.nix parses");
         };
         assert_eq!(scan::find_widget_presets(&dock, root.syntax()).len(), 3);
+    }
+
+    #[test]
+    // INVENTORY: ojuny.4.4
+    fn an_unsafe_widget_id_is_rejected() {
+        assert!(valid_widget_id("clock"));
+        assert!(valid_widget_id("_private"));
+        assert!(valid_widget_id("myWidget2"));
+        assert!(!valid_widget_id(""));
+        assert!(!valid_widget_id("1clock"));
+        assert!(!valid_widget_id("my-widget"));
+        assert!(!valid_widget_id("my widget"));
+        assert!(!valid_widget_id("widget.id"));
     }
 }

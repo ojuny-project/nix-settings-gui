@@ -1733,6 +1733,8 @@ mod tests {
     }"#;
 
     #[test]
+    // INVENTORY: facter.1.6
+    // INVENTORY: facter.2.4
     fn detects_a_surface_go_from_the_report() {
         let catalog = ProfileCatalog::builtin();
         let detection = detect_report(SURFACE_GO, &catalog).unwrap();
@@ -1770,6 +1772,21 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: facter.1.7
+    fn t_facter_1_7_changing_the_selected_profile_updates_the_effective_gpu() {
+        let catalog = ProfileCatalog::builtin();
+        let detection = detect_report(SURFACE_GO, &catalog).unwrap();
+        let (_, automatic) = effective("auto", &detection, &catalog);
+        let (_, explicit) = effective("dell-xps-15-9520-nvidia", &detection, &catalog);
+        assert_eq!(automatic.layout, "unknown");
+        assert_eq!(explicit.layout, "hybrid-intel-nvidia");
+        assert_ne!(automatic.layout, explicit.layout);
+        assert!(!automatic.managed);
+        assert!(explicit.managed);
+    }
+
+    #[test]
+    // INVENTORY: facter.2.7
     fn an_explicit_profile_reports_its_effective_gpu_state() {
         let catalog = ProfileCatalog::builtin();
         let detection = detect_report(SURFACE_GO, &catalog).unwrap();
@@ -1787,6 +1804,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: facter.2.1
     fn an_external_catalog_changes_detection() {
         let catalog = ProfileCatalog {
             profiles: vec![CatalogProfile {
@@ -1829,6 +1847,44 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: facter.2.2
+    // INVENTORY: facter.2.3
+    fn bad_catalogs_fall_back_to_the_builtin_catalog() {
+        let missing = ProfileCatalog::load(Path::new("/tmp/nsg-no-such-catalog.json"));
+        assert!(missing.is_err());
+        let base = std::env::temp_dir().join(format!("nsg-facter-catalog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let invalid = base.join("catalog.json");
+        std::fs::write(&invalid, "{ not json").unwrap();
+        let error = ProfileCatalog::load(&invalid).unwrap_err();
+        assert!(error.contains("cannot parse"), "{error}");
+        let builtin = ProfileCatalog::builtin();
+        assert!(!builtin.profiles.is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: facter.2.5
+    fn profile_choices_are_sorted_deduplicated_and_include_variants() {
+        let catalog = ProfileCatalog::builtin();
+        let choices = profile_choices(&catalog);
+        let mut sorted = choices.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(choices, sorted);
+        assert!(choices.contains(&"asus-flow-gv302x-nvidia".to_string()));
+        assert_eq!(
+            choices
+                .iter()
+                .filter(|name| *name == "asus-flow-gv302x-amdgpu")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    // INVENTORY: facter.2.6
     fn an_unmatched_machine_stays_unmatched() {
         let report = serde_json::json!({
             "smbios": {

@@ -30,6 +30,11 @@ impl ViewMode {
     }
 }
 
+/// A launch flag overrides the persisted view mode for that launch only.
+pub fn effective_view_mode(flag: Option<ViewMode>, configured: ViewMode) -> ViewMode {
+    flag.unwrap_or(configured)
+}
+
 impl<'de> Deserialize<'de> for ViewMode {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -158,9 +163,7 @@ impl AppConfig {
         config.splash_end_command = config
             .splash_end_command
             .filter(|value| !value.trim().is_empty());
-        if config.flake_path.is_none() {
-            config.flake_path = system_flake_path();
-        }
+        config.flake_path = effective_flake_path(config.flake_path.take(), system_flake_path());
         if config.environment_reload_command.is_none() {
             let mut commands = Vec::new();
             if config.reload_mango_on_rebuild {
@@ -195,10 +198,20 @@ impl AppConfig {
     }
 }
 
+/// A configured path wins over the system default. Otherwise the system file
+/// supplies the path, or `None` when neither source names a usable flake.
+fn effective_flake_path(configured: Option<String>, system: Option<String>) -> Option<String> {
+    configured.or(system)
+}
+
 /// The Ojuny configuration projects `ojuny.repoPath` to this file. The GUI
 /// still accepts an explicit path, so a user can point it elsewhere.
 fn system_flake_path() -> Option<String> {
-    let text = std::fs::read_to_string("/etc/ojuny/flake-path").ok()?;
+    system_flake_path_from(std::path::Path::new("/etc/ojuny/flake-path"))
+}
+
+fn system_flake_path_from(source: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(source).ok()?;
     let path = text.trim();
     if path.is_empty() || !PathBuf::from(path).join("flake.nix").is_file() {
         return None;
@@ -283,6 +296,83 @@ mod tests {
     fn unknown_view_mode_falls_back_to_list() {
         let config: AppConfig = serde_json::from_str(r#"{"view_mode":"grid"}"#).unwrap();
         assert_eq!(config.view_mode, ViewMode::List);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "nsg-config-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    #[test]
+    // INVENTORY: gui.20.1
+    fn reads_the_system_flake_path_file() {
+        let root = temp_dir("system-path");
+        let flake = root.join("flake");
+        std::fs::create_dir_all(&flake).unwrap();
+        std::fs::write(flake.join("flake.nix"), "{}").unwrap();
+        let source = root.join("flake-path");
+        std::fs::write(&source, flake.display().to_string()).unwrap();
+        assert_eq!(
+            system_flake_path_from(&source).as_deref(),
+            Some(flake.to_str().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: gui.20.2
+    fn trims_the_system_flake_path_contents() {
+        let root = temp_dir("trim");
+        let flake = root.join("flake");
+        std::fs::create_dir_all(&flake).unwrap();
+        std::fs::write(flake.join("flake.nix"), "{}").unwrap();
+        let source = root.join("flake-path");
+        std::fs::write(&source, format!("  {}\n", flake.display())).unwrap();
+        assert_eq!(
+            system_flake_path_from(&source).as_deref(),
+            Some(flake.to_str().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: gui.20.3
+    fn rejects_a_system_path_without_a_flake() {
+        let root = temp_dir("no-flake");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("flake-path");
+        std::fs::write(&source, root.display().to_string()).unwrap();
+        assert!(system_flake_path_from(&source).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: gui.20.4
+    fn a_configured_path_wins_over_the_system_file() {
+        assert_eq!(
+            effective_flake_path(Some("/configured".to_string()), Some("/system".to_string()))
+                .as_deref(),
+            Some("/configured")
+        );
+    }
+
+    #[test]
+    // INVENTORY: gui.20.5
+    fn a_missing_or_empty_system_file_leaves_the_path_unset() {
+        let root = temp_dir("empty");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("flake-path");
+        std::fs::write(&source, "  \n").unwrap();
+        assert!(system_flake_path_from(&source).is_none());
+        assert!(system_flake_path_from(&root.join("missing")).is_none());
+        assert_eq!(effective_flake_path(None, None), None);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

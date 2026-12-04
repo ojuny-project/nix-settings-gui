@@ -124,6 +124,15 @@ pub fn update_all(base: &str, names: &[String]) -> Result<usize, String> {
     Ok(names.len())
 }
 
+fn update_command(base: &str, names: &[&str]) -> Command {
+    let mut command = Command::new("nix");
+    command
+        .args(["flake", "update"])
+        .args(names)
+        .current_dir(base);
+    command
+}
+
 fn run_update(base: &str, names: &[&str]) -> Result<(), String> {
     if base.trim().is_empty() {
         return Err("no flake directory is open".to_string());
@@ -131,13 +140,8 @@ fn run_update(base: &str, names: &[&str]) -> Result<(), String> {
     if names.is_empty() {
         return Err("no flake inputs selected".to_string());
     }
-    let mut command = Command::new("nix");
-    command
-        .args(["flake", "update"])
-        .args(names)
-        .current_dir(base);
     let output = run_with_timeout(
-        command,
+        update_command(base, names),
         "nix flake update",
         UPDATE_TIMEOUT,
         &AtomicBool::new(false),
@@ -294,6 +298,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: refs.7.10
     fn reads_locked_metadata_with_top_level_fallback() {
         let value: Value = serde_json::from_str(
             r#"{
@@ -317,6 +322,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.7.2
     fn detects_local_references() {
         assert!(is_local(&flake_ref::parse("./flake").unwrap()));
         assert!(is_local(&flake_ref::parse("path:/tmp/flake").unwrap()));
@@ -329,6 +335,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.7.1
     fn skips_inputs_without_a_url() {
         let status = check("/tmp", &FlakeInput::new("foo")).unwrap();
         assert_eq!(status.state, InputState::Skipped("no URL declared".into()));
@@ -340,6 +347,35 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.5.5
+    fn t_inputs_5_5_each_input_check_has_a_twenty_second_deadline() {
+        assert_eq!(CHECK_TIMEOUT, Duration::from_secs(20));
+    }
+
+    #[test]
+    // INVENTORY: inputs.6.1
+    fn t_inputs_6_1_updating_one_input_runs_nix_flake_update_for_that_name() {
+        let command = update_command("/repo", &["foo"]);
+        assert_eq!(command.get_program(), "nix");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["flake", "update", "foo"]);
+        assert_eq!(
+            command
+                .get_current_dir()
+                .map(|path| path.display().to_string()),
+            Some("/repo".to_string())
+        );
+    }
+
+    #[test]
+    // INVENTORY: inputs.6.8
+    fn t_inputs_6_8_one_update_invocation_has_a_120_second_timeout() {
+        assert_eq!(UPDATE_TIMEOUT, Duration::from_secs(120));
+    }
+
+    #[test]
+    // INVENTORY: inputs.6.2
+    // INVENTORY: inputs.6.3
     fn update_all_rejects_empty_and_nixpkgs() {
         assert!(update_all("/tmp", &[]).is_err());
         assert!(update_all("/tmp", &["nixpkgs".to_string()]).is_err());
@@ -361,6 +397,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.7.8
     fn kills_a_command_that_exceeds_the_deadline() {
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 5"]);
@@ -375,6 +412,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.7.9
     fn stops_a_command_when_cancelled() {
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 5"]);
@@ -385,9 +423,117 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: refs.7.7
     fn check_with_rejects_a_preexisting_cancel() {
         let cancel = AtomicBool::new(true);
         let result = check_with("/tmp", &FlakeInput::new("foo"), CHECK_TIMEOUT, &cancel);
         assert!(result.is_err());
+    }
+
+    fn with_stub_nix<T>(script: &str, action: impl FnOnce() -> T) -> T {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = crate::TEST_PATH_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("nsg-update-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("nix");
+        std::fs::write(&stub, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let previous = std::env::var_os("PATH");
+        std::env::set_var(
+            "PATH",
+            format!(
+                "{}:{}",
+                dir.display(),
+                previous.as_deref().unwrap_or_default().to_string_lossy()
+            ),
+        );
+        let result = action();
+        match previous {
+            Some(previous) => std::env::set_var("PATH", previous),
+            None => std::env::remove_var("PATH"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    fn base_with_lock(name: &str, rev: &str) -> String {
+        let dir =
+            std::env::temp_dir().join(format!("nsg-update-base-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("flake.lock"),
+            format!(
+                r#"{{"nodes":{{"root":{{"inputs":{{"foo":"foo_1"}}}},"foo_1":{{"locked":{{"type":"github","rev":"{rev}","lastModified":100}}}}}},"root":"root","version":7}}"#
+            ),
+        )
+        .unwrap();
+        dir.display().to_string()
+    }
+
+    fn foo_input() -> FlakeInput {
+        let mut input = FlakeInput::new("foo");
+        input.url = Some("github:owner/repo".to_string());
+        input
+    }
+
+    // INVENTORY: refs.7.3
+    #[test]
+    fn t_refs_7_3_matching_locked_and_remote_revisions_report_up() {
+        let base = base_with_lock("matching", "abc");
+        let status = with_stub_nix(
+            "printf '%s' '{\"locked\":{\"rev\":\"abc\",\"lastModified\":200}}'",
+            || check(&base, &foo_input()).unwrap(),
+        );
+        assert_eq!(status.state, InputState::UpToDate);
+        assert_eq!(status.current_rev.as_deref(), Some("abc"));
+        assert_eq!(status.remote_rev.as_deref(), Some("abc"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // INVENTORY: refs.7.4
+    #[test]
+    fn t_refs_7_4_different_revisions_report_an_update_available() {
+        let base = base_with_lock("different", "abc");
+        let status = with_stub_nix(
+            "printf '%s' '{\"locked\":{\"rev\":\"def\",\"lastModified\":200}}'",
+            || check(&base, &foo_input()).unwrap(),
+        );
+        assert_eq!(status.state, InputState::UpdateAvailable);
+        assert_eq!(status.current_rev.as_deref(), Some("abc"));
+        assert_eq!(status.remote_rev.as_deref(), Some("def"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // INVENTORY: refs.7.5
+    #[test]
+    fn t_refs_7_5_a_missing_lock_entry_reports_not_locked() {
+        let dir =
+            std::env::temp_dir().join(format!("nsg-update-base-{}-not-locked", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.display().to_string();
+        let status = with_stub_nix(
+            "printf '%s' '{\"locked\":{\"rev\":\"abc\",\"lastModified\":200}}'",
+            || check(&base, &foo_input()).unwrap(),
+        );
+        assert_eq!(status.state, InputState::NotLocked);
+        assert!(status.current_rev.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // INVENTORY: refs.7.6
+    #[test]
+    fn t_refs_7_6_an_unavailable_remote_revision_is_skipped() {
+        let base = base_with_lock("unavailable", "abc");
+        let status = with_stub_nix("printf '%s' '{}'", || check(&base, &foo_input()).unwrap());
+        assert_eq!(
+            status.state,
+            InputState::Skipped("latest revision unavailable".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

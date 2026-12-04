@@ -124,6 +124,19 @@ fn classify(output: &str) -> Result<RemoteState, String> {
     })
 }
 
+/// The message for a branch that cannot accept a commit, or `None` when it can.
+fn remote_state_error(state: RemoteState, upstream: &str) -> Option<String> {
+    match state {
+        RemoteState::Current => None,
+        RemoteState::Behind => Some(format!(
+            "{upstream} has newer commits; the save was written to disk but not committed"
+        )),
+        RemoteState::Diverged => Some(format!(
+            "the branch and {upstream} have diverged; the save was written to disk but not committed"
+        )),
+    }
+}
+
 /// Fetch and reject a commit when the checked-out branch is behind or diverged
 /// from its same-named origin branch. Returns whether the working tree has
 /// changes to commit.
@@ -138,18 +151,8 @@ fn save_sync_state(dir: &str) -> Result<bool, String> {
         dir,
         &["rev-list", "--left-right", "--count", range.as_str()],
     )?;
-    match classify(&counts)? {
-        RemoteState::Current => {}
-        RemoteState::Behind => {
-            return Err(format!(
-                "{upstream} has newer commits; the save was written to disk but not committed"
-            ))
-        }
-        RemoteState::Diverged => {
-            return Err(format!(
-                "the branch and {upstream} have diverged; the save was written to disk but not committed"
-            ))
-        }
+    if let Some(error) = remote_state_error(classify(&counts)?, &upstream) {
+        return Err(error);
     }
     let status = run_git(dir, &["status", "--porcelain"])?;
     Ok(!status.trim().is_empty())
@@ -303,6 +306,8 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: git.3.4
+    // INVENTORY: git.3.5
     fn classifies_remote_state() {
         assert_eq!(classify("0\t0").unwrap(), RemoteState::Current);
         assert_eq!(classify("2\t0").unwrap(), RemoteState::Current);
@@ -418,5 +423,211 @@ mod tests {
         std::fs::write(dir.join(name), text).is_ok()
             && git_in(dir, &["add", name])
             && git_in(dir, &["commit", "-m", text])
+    }
+
+    fn git_available() -> bool {
+        std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    // INVENTORY: save.7.2
+    fn a_directory_outside_a_work_tree_reports_not_a_repository() {
+        let root = std::env::temp_dir().join(format!(
+            "nsg-git-norepo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(
+            save_sync_state(root.to_str().unwrap()).unwrap_err(),
+            "the flake directory is not a git repository"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: save.7.3
+    fn a_branch_without_an_upstream_reports_no_upstream() {
+        if !git_available() {
+            eprintln!("skipping git upstream test: git is unavailable");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "nsg-git-noupstream-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(git_in(&root, &["init"]));
+        assert!(git_in(&root, &["checkout", "-B", "main"]));
+        assert!(git_in(&root, &["config", "user.name", "test"]));
+        assert!(git_in(
+            &root,
+            &["config", "user.email", "test@example.invalid"]
+        ));
+        assert!(commit_file(&root, "file.txt", "one"));
+        let error = save_sync_state(root.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("no upstream"), "{error}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: save.7.4
+    fn a_behind_branch_reports_the_save_was_not_committed() {
+        let error = remote_state_error(RemoteState::Behind, "origin/main").unwrap();
+        assert!(error.contains("save was written to disk but not committed"));
+    }
+
+    #[test]
+    // INVENTORY: save.7.5
+    fn a_diverged_branch_reports_the_save_was_not_committed() {
+        let error = remote_state_error(RemoteState::Diverged, "origin/main").unwrap();
+        assert!(error.contains("diverged"));
+        assert!(error.contains("save was written to disk but not committed"));
+        assert!(remote_state_error(RemoteState::Current, "origin/main").is_none());
+    }
+
+    fn temp_repo(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "nsg-git-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    fn repo_with_upstream(root: &Path) -> PathBuf {
+        let seed = root.join("seed");
+        let origin = root.join("origin.git");
+        let work = root.join("work");
+        std::fs::create_dir_all(root).unwrap();
+        assert!(git_in(root, &["init", "--bare", "origin.git"]));
+        assert!(git_in(root, &["init", "seed"]));
+        assert!(git_in(&seed, &["checkout", "-B", "main"]));
+        assert!(git_in(
+            &seed,
+            &["remote", "add", "origin", origin.to_str().unwrap()]
+        ));
+        assert!(commit_file(&seed, "file.txt", "one"));
+        assert!(git_in(&seed, &["push", "-u", "origin", "main"]));
+        assert!(git_in(
+            &origin,
+            &["symbolic-ref", "HEAD", "refs/heads/main"]
+        ));
+        assert!(git_in(root, &["clone", "origin.git", "work"]));
+        assert!(git_in(&work, &["config", "user.name", "test"]));
+        assert!(git_in(
+            &work,
+            &["config", "user.email", "test@example.invalid"]
+        ));
+        work
+    }
+
+    #[test]
+    // INVENTORY: git.3.1
+    fn t_git_3_1_a_directory_outside_a_work_tree_is() {
+        let root = temp_repo("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        let error = save_sync_state(root.to_str().unwrap()).unwrap_err();
+        assert_eq!(error, "the flake directory is not a git repository");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: git.3.2
+    fn t_git_3_2_a_branch_with_no_upstream_is_rejected() {
+        if !git_available() {
+            eprintln!("skipping git upstream test: git is unavailable");
+            return;
+        }
+        let root = temp_repo("no-upstream");
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(git_in(&root, &["init"]));
+        assert!(git_in(&root, &["checkout", "-B", "main"]));
+        assert!(git_in(&root, &["config", "user.name", "test"]));
+        assert!(git_in(
+            &root,
+            &["config", "user.email", "test@example.invalid"]
+        ));
+        assert!(commit_file(&root, "file.txt", "one"));
+        let error = save_sync_state(root.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("no upstream"), "{error}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: git.3.6
+    fn t_git_3_6_a_branch_that_is_only_ahead_is() {
+        assert_eq!(classify("4\t0").unwrap(), RemoteState::Current);
+        assert!(remote_state_error(classify("4\t0").unwrap(), "origin/main").is_none());
+    }
+
+    #[test]
+    // INVENTORY: git.3.7
+    fn t_git_3_7_a_dirty_tree_returns_true_so_the() {
+        if !git_available() {
+            eprintln!("skipping git dirty test: git is unavailable");
+            return;
+        }
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
+        let root = temp_repo("dirty");
+        let work = repo_with_upstream(&root);
+        std::fs::write(work.join("dirty.txt"), "change").unwrap();
+        assert!(save_sync_state(work.to_str().unwrap()).unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: git.3.8
+    fn t_git_3_8_a_clean_tree_returns_false_so_nothing() {
+        if !git_available() {
+            eprintln!("skipping git clean test: git is unavailable");
+            return;
+        }
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
+        let root = temp_repo("clean");
+        let work = repo_with_upstream(&root);
+        assert!(!save_sync_state(work.to_str().unwrap()).unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: git.3.9
+    fn t_git_3_9_the_sync_never_force_pushes_rebases() {
+        if !git_available() {
+            eprintln!("skipping git push test: git is unavailable");
+            return;
+        }
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
+        let root = temp_repo("push");
+        let work = repo_with_upstream(&root);
+        std::fs::write(work.join("local.txt"), "local").unwrap();
+        assert!(git_in(&work, &["add", "local.txt"]));
+        let message = git_commit_and_push(work.to_str().unwrap(), "local change").unwrap();
+        assert_eq!(message, "local change");
+        let remote = root.join("origin.git");
+        let log = std::process::Command::new("git")
+            .args(["log", "--oneline", "main"])
+            .current_dir(&remote)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&log.stdout).contains("local change"));
+        let source = include_str!("git.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!production.contains("--force"));
+        assert!(!production.contains("rebase"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

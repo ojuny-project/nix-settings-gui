@@ -61,6 +61,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: apply.2.1
+    // INVENTORY: apply.2.2
     fn substitutes_the_value_token() {
         assert_eq!(
             substitute("dms ipc call theme set %%val%%", "dark"),
@@ -73,6 +75,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: apply.2.3
     fn leaves_a_template_without_the_token_alone() {
         assert_eq!(
             substitute("dms ipc call theme set", "dark"),
@@ -81,10 +84,29 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: apply.2.4
     fn reads_the_plain_value_of_a_literal() {
         assert_eq!(plain_value("\"dark\""), "dark");
         assert_eq!(plain_value("42"), "42");
         assert_eq!(plain_value("true"), "true");
         assert_eq!(plain_value("[ \"a\" ]"), "[ \"a\" ]");
+    }
+
+    // INVENTORY: apply.2.5
+    #[test]
+    fn t_apply_2_5_an_indented_string_loses_its_surrounding_newlines() {
+        let plain = plain_value("''\n  hello\n''");
+        assert_eq!(plain, "  hello");
+        assert!(!plain.starts_with('\n'));
+        assert!(!plain.ends_with('\n'));
+    }
+
+    // INVENTORY: apply.2.6
+    #[test]
+    fn t_apply_2_6_numbers_and_booleans_are_passed_through_as() {
+        assert_eq!(plain_value("42"), "42");
+        assert_eq!(plain_value("-1.5"), "-1.5");
+        assert_eq!(plain_value("true"), "true");
+        assert_eq!(plain_value("false"), "false");
     }
 }

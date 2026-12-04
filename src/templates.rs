@@ -159,6 +159,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: templates.1.4
+    // INVENTORY: templates.1.6
     fn loads_templates_from_fixture() {
         let templates = load_templates(&fixture_root());
         let template = templates
@@ -196,9 +198,139 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: templates.2.1
+    // INVENTORY: templates.2.2
     fn renders_known_placeholders_and_keeps_unknown() {
         let body = "value = %%name%%; keep %%other%%;";
         let values = vec![("name".to_string(), "audio".to_string())];
         assert_eq!(render(body, &values), "value = audio; keep %%other%%;");
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("nsg-templates-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("templates")).unwrap();
+        root
+    }
+
+    fn write_template(root: &Path, name: &str, body: &str) {
+        std::fs::write(root.join("templates").join(name), body).unwrap();
+    }
+
+    const EXAMPLE: &str = "/* @template label = \"Example\"; */\n{ }\n";
+
+    // INVENTORY: templates.1.1
+    #[test]
+    fn t_templates_1_1_only_nix_files_under_templates_whose_name() {
+        let root = temp_root("only-nix");
+        write_template(&root, "_a.nix", EXAMPLE);
+        write_template(&root, "b.nix", EXAMPLE);
+        write_template(&root, "_c.txt", EXAMPLE);
+        let templates = load_templates(root.to_str().unwrap());
+        assert_eq!(templates.len(), 1);
+        assert_eq!(templates[0].filename, "a.nix");
+    }
+
+    // INVENTORY: templates.1.2
+    #[test]
+    fn t_templates_1_2_templates_are_sorted_by_path() {
+        let root = temp_root("sorted");
+        write_template(&root, "_b.nix", EXAMPLE);
+        write_template(&root, "_a.nix", EXAMPLE);
+        let labels: Vec<String> = load_templates(root.to_str().unwrap())
+            .into_iter()
+            .map(|template| template.label)
+            .collect();
+        assert_eq!(labels, vec!["Example", "Example"]);
+        let files: Vec<String> = load_templates(root.to_str().unwrap())
+            .into_iter()
+            .map(|template| template.filename)
+            .collect();
+        assert_eq!(files, vec!["a.nix", "b.nix"]);
+    }
+
+    // INVENTORY: templates.1.3
+    #[test]
+    fn t_templates_1_3_a_file_without_a_leading_template_block() {
+        let root = temp_root("no-marker");
+        write_template(&root, "_plain.nix", "{ }\n");
+        assert!(load_templates(root.to_str().unwrap()).is_empty());
+    }
+
+    // INVENTORY: templates.1.5
+    #[test]
+    fn t_templates_1_5_the_raw_kind_defaults_its_output_directory() {
+        let root = temp_root("raw");
+        write_template(&root, "_raw.nix", "/* @template kind = \"raw\"; */\n{ }\n");
+        let templates = load_templates(root.to_str().unwrap());
+        assert_eq!(templates[0].kind, "raw");
+        assert_eq!(templates[0].output, "modules");
+    }
+
+    // INVENTORY: templates.1.7
+    #[test]
+    fn t_templates_1_7_a_missing_templates_directory_yields_no_templates() {
+        let root =
+            std::env::temp_dir().join(format!("nsg-templates-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(load_templates(root.to_str().unwrap()).is_empty());
+    }
+
+    // INVENTORY: templates.2.3
+    #[test]
+    fn t_templates_2_3_a_repeated_token_is_replaced_everywhere() {
+        let values = vec![("name".to_string(), "audio".to_string())];
+        assert_eq!(render("%%name%% and %%name%%", &values), "audio and audio");
+    }
+
+    // INVENTORY: templates.2.4
+    #[test]
+    fn t_templates_2_4_a_trailing_without_a_closing_pair_is() {
+        assert_eq!(render("abc%%", &[]), "abc%%");
+        assert_eq!(
+            render("%%name%% tail %%", &[("name".into(), "x".into())]),
+            "x tail %%"
+        );
+    }
+
+    // INVENTORY: templates.2.5
+    #[test]
+    fn t_templates_2_5_an_empty_value_removes_the_token() {
+        assert_eq!(
+            render("a %%name%% b", &[("name".to_string(), String::new())]),
+            "a  b"
+        );
+    }
+
+    // INVENTORY: templates.2.6
+    #[test]
+    fn t_templates_2_6_values_are_inserted_verbatim_without_nix_escaping() {
+        assert_eq!(
+            render(
+                "%%value%%",
+                &[("value".to_string(), "\"${x}\"".to_string())]
+            ),
+            "\"${x}\""
+        );
+    }
+
+    // INVENTORY: templates.3.3
+    #[test]
+    fn t_templates_3_3_placeholder_order_follows_first_appearance_in_the() {
+        let root = temp_root("placeholder-order");
+        write_template(
+            &root,
+            "_order.nix",
+            "/* @template placeholders.second.label = \"Second\"; placeholders.first.label = \"First\"; */\n{ }\n",
+        );
+        let templates = load_templates(root.to_str().unwrap());
+        let names: Vec<&str> = templates[0]
+            .placeholders
+            .iter()
+            .map(|placeholder| placeholder.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["second", "first"]);
     }
 }

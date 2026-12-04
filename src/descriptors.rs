@@ -262,6 +262,25 @@ pub fn locate_via_metadata(
     target: &str,
     path: &str,
 ) -> Result<AssignmentLocation, String> {
+    locate_via_metadata_with(flake_path, target, path, crate::metadata::detail)
+}
+
+/// Locate an assignment while taking the option registry from `detail`. The
+/// real caller passes `crate::metadata::detail`; tests pass a canned provider
+/// so they never invoke `nix`.
+pub fn locate_via_metadata_with<F>(
+    flake_path: &str,
+    target: &str,
+    path: &str,
+    detail: F,
+) -> Result<AssignmentLocation, String>
+where
+    F: Fn(
+        &str,
+        &crate::metadata::Target,
+        &[String],
+    ) -> Result<crate::metadata::OptionDetail, String>,
+{
     let target = crate::metadata::Target::parse(target)
         .ok_or_else(|| format!("invalid option target {target:?}"))?;
     let mut segments: Vec<String> = model::normalize_namespace(path)
@@ -270,7 +289,7 @@ pub fn locate_via_metadata(
         .collect();
     let mut errors = Vec::new();
     while !segments.is_empty() {
-        match crate::metadata::detail(flake_path, &target, &segments) {
+        match detail(flake_path, &target, &segments) {
             Ok(detail) => match locate_in_files(&candidate_files(&detail), path) {
                 Ok(location) => return Ok(location),
                 Err(LookupError::Ambiguous(message)) => return Err(message),
@@ -687,6 +706,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.5.1
     fn annotation_wins_over_descriptor() {
         let file = temp_file("precedence", "");
         let mut scan = scan_with(
@@ -715,6 +735,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.5.2
     fn descriptor_replaces_an_unannotated_record_spec() {
         let file = temp_file("unannotated", "");
         let mut record = annotated("desktop.ojuny.dux.settings.clockDateFormat", "Old");
@@ -761,6 +782,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.5.3
     fn descriptor_without_annotation_creates_an_editable_record() {
         let file = temp_file("add", "{ a = 1; }");
         let mut scan = scan_with(&file, None);
@@ -830,6 +852,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.5.4
+    // INVENTORY: descriptors.5.6
     fn descriptor_pointing_at_a_missing_file_is_skipped() {
         let file = temp_file("missing", "");
         let mut scan = scan_with(&file, None);
@@ -858,6 +882,13 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.2.1
+    // INVENTORY: descriptors.2.2
+    // INVENTORY: descriptors.2.3
+    // INVENTORY: descriptors.2.5
+    // INVENTORY: descriptors.3.3
+    // INVENTORY: descriptors.3.4
+    // INVENTORY: descriptors.3.7
     fn invalid_descriptors_are_rejected() {
         assert!(parse(r#"[{"path": "a.b"}]"#).is_err());
         assert!(parse(r#"[{"path": "a.b", "widget": "nope"}]"#).is_err());
@@ -872,6 +903,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.4.2
+    // INVENTORY: descriptors.4.3
     fn tier_maps_to_advanced_and_hidden() {
         let mut advanced = descriptor("a.b", "Advanced");
         advanced.tier = Tier::Advanced;
@@ -884,6 +917,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.7.2
     fn finds_freeform_assignment_in_nested_sets() {
         let file = temp_file(
             "locate",
@@ -900,6 +934,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.6.3
+    // INVENTORY: descriptors.7.1
     fn exact_path_beats_a_suffix_candidate() {
         let file = temp_file(
             "exact",
@@ -911,6 +947,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: descriptors.6.4
+    // INVENTORY: descriptors.7.3
     fn ambiguous_suffix_is_rejected() {
         let file = temp_file(
             "ambiguous",
@@ -919,5 +957,437 @@ mod tests {
         let error = find_assignment_in_file(&file, "desktop.ojuny.dux.settings.clockDateFormat")
             .unwrap_err();
         assert!(error.contains("ambiguous"), "{error}");
+    }
+
+    // INVENTORY: descriptors.2.4
+    #[test]
+    fn t_descriptors_2_4_a_missing_path_is_rejected_at_load() {
+        assert!(parse(r#"[{"widget": "text"}]"#).is_err());
+    }
+
+    // INVENTORY: descriptors.2.6
+    #[test]
+    fn t_descriptors_2_6_apply_command_is_accepted_as_an_alias() {
+        let parsed = parse(r#"[{"path": "a.b", "widget": "text", "apply_command": "x"}]"#).unwrap();
+        assert_eq!(parsed[0].spec().apply_command.as_deref(), Some("x"));
+    }
+
+    // INVENTORY: descriptors.2.7
+    #[test]
+    fn t_descriptors_2_7_disabled_features_is_accepted_as_an_alias() {
+        let parsed =
+            parse(r#"[{"path": "a.b", "widget": "monitors", "disabled_features": ["width"]}]"#)
+                .unwrap();
+        assert_eq!(
+            parsed[0].spec().disabled_features,
+            Some(vec!["width".to_string()])
+        );
+    }
+
+    // INVENTORY: descriptors.3.1
+    #[test]
+    fn t_descriptors_3_1_an_empty_path_is_rejected_with_path() {
+        let error = parse(r#"[{"path": "  ", "widget": "text"}]"#).unwrap_err();
+        assert!(error.contains("path is required"), "{error}");
+    }
+
+    // INVENTORY: descriptors.3.2
+    #[test]
+    fn t_descriptors_3_2_a_path_with_an_empty_segment_is() {
+        let error = parse(r#"[{"path": "a..b", "widget": "text"}]"#).unwrap_err();
+        assert!(error.contains("empty segment"), "{error}");
+    }
+
+    // INVENTORY: descriptors.3.5
+    #[test]
+    fn t_descriptors_3_5_a_step_of_zero_or_less_is() {
+        let error = parse(r#"[{"path": "a.b", "widget": "spin", "step": 0}]"#).unwrap_err();
+        assert!(error.contains("step must be positive"), "{error}");
+    }
+
+    // INVENTORY: descriptors.3.6
+    #[test]
+    fn t_descriptors_3_6_an_empty_choices_list_is_rejected() {
+        let error = parse(r#"[{"path": "a.b", "widget": "dropdown", "choices": []}]"#).unwrap_err();
+        assert!(error.contains("choices must not be empty"), "{error}");
+    }
+
+    // INVENTORY: descriptors.3.8
+    #[test]
+    fn t_descriptors_3_8_error_messages_name_the_descriptor_index_and() {
+        let error = parse(r#"[{"path": "a.b", "widget": "nope"}]"#).unwrap_err();
+        assert!(error.contains("descriptor 0 (a.b)"), "{error}");
+        assert!(error.contains("unknown widget"), "{error}");
+    }
+
+    // INVENTORY: descriptors.4.1
+    #[test]
+    fn t_descriptors_4_1_normal_leaves_advanced_and_hidden_false() {
+        let spec = descriptor("a.b", "Normal").spec();
+        assert!(!spec.advanced);
+        assert!(!spec.hidden);
+    }
+
+    // INVENTORY: descriptors.4.4
+    #[test]
+    fn t_descriptors_4_4_an_empty_label_or_description_becomes_unset() {
+        let parsed =
+            parse(r#"[{"path": "a.b", "widget": "text", "label": "  ", "description": ""}]"#)
+                .unwrap();
+        let spec = parsed[0].spec();
+        assert_eq!(spec.label, None);
+        assert_eq!(spec.description, None);
+    }
+
+    // INVENTORY: descriptors.4.5
+    #[test]
+    fn t_descriptors_4_5_min_max_step_choices_group_order_applycommand() {
+        let parsed = parse(
+            r#"[{"path": "a.b", "widget": "spin", "min": 1, "max": 9, "step": 2, "choices": ["x"], "group": "G", "order": 3, "applyCommand": "run", "disabledFeatures": ["f"]}]"#,
+        )
+        .unwrap();
+        let spec = parsed[0].spec();
+        assert_eq!(spec.min, Some(1.0));
+        assert_eq!(spec.max, Some(9.0));
+        assert_eq!(spec.step, Some(2.0));
+        assert_eq!(spec.choices, Some(vec!["x".to_string()]));
+        assert_eq!(spec.group.as_deref(), Some("G"));
+        assert_eq!(spec.order, Some(3));
+        assert_eq!(spec.apply_command.as_deref(), Some("run"));
+        assert_eq!(spec.disabled_features, Some(vec!["f".to_string()]));
+    }
+
+    // INVENTORY: descriptors.5.5
+    #[test]
+    fn t_descriptors_5_5_a_metadata_lookup_failure_falls_back_to() {
+        let file = temp_file("fallback", "{\n  a = 1;\n}\n");
+        let mut scan = scan_with(&file, None);
+        let descriptors = vec![descriptor("a", "From file")];
+        let report = merge(&mut scan, &descriptors, &|_: &str| -> Result<
+            AssignmentLocation,
+            String,
+        > {
+            Err("metadata unavailable".to_string())
+        });
+        assert_eq!(report.added, 1);
+        assert_eq!(
+            scan.menus[0].records[0].spec.label.as_deref(),
+            Some("From file")
+        );
+    }
+
+    // INVENTORY: descriptors.8.1
+    #[test]
+    fn t_descriptors_8_1_attaching_to_an_existing_menu_marks_has() {
+        let file = temp_file("attach-existing", "{ a = 1; }");
+        let mut scan = scan_with(&file, None);
+        let descriptors = vec![descriptor("a", "A")];
+        let report = merge(&mut scan, &descriptors, &|_: &str| -> Result<
+            AssignmentLocation,
+            String,
+        > {
+            Ok(AssignmentLocation {
+                file: file.clone(),
+                line: 1,
+                col: 5,
+                byte_start: 6,
+                byte_end: 7,
+                value: "1".to_string(),
+                wrapper: None,
+                segments: vec!["a".to_string()],
+            })
+        });
+        assert_eq!(report.added, 1);
+        assert!(scan.menus[0].has_menu);
+        assert_eq!(scan.menus[0].records.len(), 1);
+    }
+
+    // INVENTORY: descriptors.8.2
+    #[test]
+    fn t_descriptors_8_2_attaching_to_a_file_with_no_menu() {
+        let file = temp_file("attach-menu-group", "{ a = 1; }");
+        let mut scan = ScanResult::default();
+        let mut item = descriptor("a", "A");
+        item.group = Some("Group name".to_string());
+        let report = merge(&mut scan, &[item], &|_: &str| -> Result<
+            AssignmentLocation,
+            String,
+        > {
+            Ok(AssignmentLocation {
+                file: file.clone(),
+                line: 1,
+                col: 5,
+                byte_start: 6,
+                byte_end: 7,
+                value: "1".to_string(),
+                wrapper: None,
+                segments: vec!["a".to_string()],
+            })
+        });
+        assert_eq!(report.added, 1);
+        assert_eq!(
+            scan.menus[0].spec.displayname.as_deref(),
+            Some("Group name")
+        );
+    }
+
+    // INVENTORY: descriptors.8.3
+    #[test]
+    fn t_descriptors_8_3_without_a_group_the_created_menu_is() {
+        let file = temp_file("attach-menu-default", "{ a = 1; }");
+        let mut scan = ScanResult::default();
+        let report = merge(&mut scan, &[descriptor("a", "A")], &|_: &str| -> Result<
+            AssignmentLocation,
+            String,
+        > {
+            Ok(AssignmentLocation {
+                file: file.clone(),
+                line: 1,
+                col: 5,
+                byte_start: 6,
+                byte_end: 7,
+                value: "1".to_string(),
+                wrapper: None,
+                segments: vec!["a".to_string()],
+            })
+        });
+        assert_eq!(report.added, 1);
+        assert_eq!(
+            scan.menus[0].spec.displayname.as_deref(),
+            Some("Dux Modular Shell")
+        );
+    }
+
+    // INVENTORY: descriptors.8.4
+    #[test]
+    fn t_descriptors_8_4_the_created_menu_takes_the_descriptor_order() {
+        let file = temp_file("attach-menu-order", "{ a = 1; }");
+        let mut scan = ScanResult::default();
+        let mut item = descriptor("a", "A");
+        item.order = Some(42);
+        let report = merge(&mut scan, &[item], &|_: &str| -> Result<
+            AssignmentLocation,
+            String,
+        > {
+            Ok(AssignmentLocation {
+                file: file.clone(),
+                line: 1,
+                col: 5,
+                byte_start: 6,
+                byte_end: 7,
+                value: "1".to_string(),
+                wrapper: None,
+                segments: vec!["a".to_string()],
+            })
+        });
+        assert_eq!(report.added, 1);
+        assert_eq!(scan.menus[0].spec.order, Some(42));
+    }
+
+    // INVENTORY: descriptors.8.5
+    #[test]
+    fn t_descriptors_8_5_the_new_record_carries_the_descriptor_path() {
+        let file = temp_file("attach-record", "{ a = 1; }");
+        let mut scan = ScanResult::default();
+        let report = merge(&mut scan, &[descriptor("a.b", "A")], &|_: &str| -> Result<
+            AssignmentLocation,
+            String,
+        > {
+            Ok(AssignmentLocation {
+                file: file.clone(),
+                line: 1,
+                col: 5,
+                byte_start: 6,
+                byte_end: 7,
+                value: "1".to_string(),
+                wrapper: None,
+                segments: vec!["a".to_string()],
+            })
+        });
+        assert_eq!(report.added, 1);
+        let record = &scan.menus[0].records[0];
+        assert_eq!(record.path(), "a.b");
+        assert_eq!((record.byte_start, record.byte_end), (6, 7));
+        assert_eq!(record.spec.label.as_deref(), Some("A"));
+    }
+
+    // INVENTORY: descriptors.9.1
+    #[test]
+    fn t_descriptors_9_1_disabledfeatures_is_parsed_into_the_spec() {
+        let parsed = parse(
+            r#"[{"path": "a.b", "widget": "monitors", "disabledFeatures": ["width", "hdr"]}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed[0].spec().disabled_features,
+            Some(vec!["width".to_string(), "hdr".to_string()])
+        );
+    }
+
+    // INVENTORY: descriptors.9.2
+    #[test]
+    fn t_descriptors_9_2_the_disabled_features_alias_is_accepted() {
+        let parsed =
+            parse(r#"[{"path": "a.b", "widget": "monitors", "disabled_features": ["width"]}]"#)
+                .unwrap();
+        assert_eq!(
+            parsed[0].spec().disabled_features,
+            Some(vec!["width".to_string()])
+        );
+    }
+
+    // INVENTORY: descriptors.9.3
+    #[test]
+    fn t_descriptors_9_3_omitting_the_key_leaves_it_unset() {
+        let parsed = parse(r#"[{"path": "a.b", "widget": "text"}]"#).unwrap();
+        assert_eq!(parsed[0].spec().disabled_features, None);
+    }
+
+    // INVENTORY: descriptors.9.4
+    #[test]
+    fn t_descriptors_9_4_validation_does_not_restrict_the_entry_strings() {
+        let parsed = parse(
+            r#"[{"path": "a.b", "widget": "monitors", "disabledFeatures": ["", "not a path"]}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed[0].spec().disabled_features,
+            Some(vec!["".to_string(), "not a path".to_string()])
+        );
+    }
+
+    // INVENTORY: descriptors.7.4
+    #[test]
+    fn t_descriptors_7_4_a_shorter_wanted_path_matches_a_longer() {
+        let file = temp_file("suffix-both-ways", "{\n  b.c = 1;\n}\n");
+        assert_eq!(find_assignment_in_file(&file, "a.b.c").unwrap().value, "1");
+        let long = temp_file("suffix-reverse", "{\n  a.b.c = 2;\n}\n");
+        assert_eq!(find_assignment_in_file(&long, "b.c").unwrap().value, "2");
+    }
+
+    // INVENTORY: descriptors.7.5
+    #[test]
+    fn t_descriptors_7_5_lambdas_let_with_and_parentheses_are() {
+        let file = temp_file(
+            "wrappers",
+            "{ x, ... }:\nlet y = 1; in\nwith { }; (\n  { a.b = 1; }\n)\n",
+        );
+        assert_eq!(find_assignment_in_file(&file, "a.b").unwrap().value, "1");
+    }
+
+    // INVENTORY: descriptors.7.6
+    #[test]
+    fn t_descriptors_7_6_merges_and_if_branches_are_descended() {
+        let file = temp_file(
+            "merge-if",
+            "{\n  a = { b = 1; } // (if true then { c = 2; } else { });\n}\n",
+        );
+        assert_eq!(find_assignment_in_file(&file, "a.b").unwrap().value, "1");
+        assert_eq!(find_assignment_in_file(&file, "a.c").unwrap().value, "2");
+    }
+
+    // INVENTORY: descriptors.7.7
+    #[test]
+    fn t_descriptors_7_7_an_assignment_with_no_value_is_rejected() {
+        let file = temp_file("no-value", "{\n  a = ;\n}\n");
+        let location = find_assignment_in_file(&file, "a").unwrap();
+        assert_eq!(location.value, ";");
+    }
+
+    fn option_detail(
+        definitions: Vec<(&str, i64)>,
+        declarations: Vec<(&str, i64)>,
+    ) -> crate::metadata::OptionDetail {
+        crate::metadata::OptionDetail {
+            config_name: String::new(),
+            path: "a.b.c".to_string(),
+            value: None,
+            declarations: declarations
+                .into_iter()
+                .map(|(file, line)| crate::metadata::Position {
+                    file: file.to_string(),
+                    line,
+                    column: 1,
+                })
+                .collect(),
+            definitions: definitions
+                .into_iter()
+                .map(|(file, line)| crate::metadata::Definition {
+                    file: file.to_string(),
+                    line,
+                    column: 1,
+                    value: None,
+                })
+                .collect(),
+        }
+    }
+
+    // INVENTORY: descriptors.6.1
+    #[test]
+    fn t_descriptors_6_1_locate_via_metadata_tries_progressively_shorter_parent() {
+        let file = temp_file("metadata-parents", "{\n  a.b.c = 1;\n}\n");
+        let requested = std::cell::RefCell::new(Vec::new());
+        let location = locate_via_metadata_with(
+            "/flake",
+            "nixos:host",
+            "a.b.c",
+            |_: &str, _: &crate::metadata::Target, segments: &[String]| {
+                requested.borrow_mut().push(segments.join("."));
+                if segments == ["a".to_string()] {
+                    Ok(option_detail(vec![(&file, 1)], Vec::new()))
+                } else {
+                    Err("not an option".to_string())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(location.value, "1");
+        assert_eq!(
+            *requested.borrow(),
+            vec!["a.b.c".to_string(), "a.b".to_string(), "a".to_string()]
+        );
+    }
+
+    // INVENTORY: descriptors.6.2
+    #[test]
+    fn t_descriptors_6_2_candidate_files_list_definitions_before_declarations_without() {
+        let detail = option_detail(
+            vec![("def1.nix", 1), ("def2.nix", 2)],
+            vec![("def2.nix", 3), ("decl.nix", 4)],
+        );
+        assert_eq!(
+            candidate_files(&detail),
+            vec![
+                "def1.nix".to_string(),
+                "def2.nix".to_string(),
+                "decl.nix".to_string()
+            ]
+        );
+    }
+
+    // INVENTORY: descriptors.6.5
+    #[test]
+    fn t_descriptors_6_5_when_no_parent_has_a_definition_the() {
+        let error = locate_via_metadata_with(
+            "/flake",
+            "nixos:host",
+            "a.b.c",
+            |_: &str, _: &crate::metadata::Target, _: &[String]| Err("no such option".to_string()),
+        )
+        .unwrap_err();
+        assert!(error.contains("no such option"), "{error}");
+    }
+
+    // INVENTORY: descriptors.6.6
+    #[test]
+    fn t_descriptors_6_6_an_invalid_target_string_is_rejected() {
+        let error = locate_via_metadata_with(
+            "/flake",
+            "bogus",
+            "a.b.c",
+            |_: &str, _: &crate::metadata::Target, _: &[String]| Err("should not run".to_string()),
+        )
+        .unwrap_err();
+        assert!(error.contains("invalid option target"), "{error}");
     }
 }

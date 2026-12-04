@@ -33,6 +33,53 @@ fn stage_position(stage: SetupStage) -> usize {
     STAGES.iter().position(|item| *item == stage).unwrap_or(0)
 }
 
+pub(crate) fn wizard_stage(state: &SecureBootState, configured: bool) -> SetupStage {
+    secureboot::stage(state, configured)
+}
+
+fn enrollment_allowed(state: &SecureBootState) -> bool {
+    state.in_setup_mode()
+}
+
+pub(crate) fn next_label(stage: SetupStage, options: &SetupOptions) -> &'static str {
+    match stage {
+        SetupStage::NotUefi => "UEFI required",
+        SetupStage::Keys => options.key_action.label(),
+        SetupStage::Config => "Write configuration",
+        SetupStage::Rebuild => "Rebuild now",
+        SetupStage::ClearKeys | SetupStage::EnableSecureBoot => "Reboot to firmware",
+        SetupStage::Enroll => "Enroll keys",
+        SetupStage::Verify => "Rebuild and re-check",
+        SetupStage::Done => "Close",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepairAction {
+    NotUefi,
+    NoBundle,
+    AlreadyActive,
+    Reenroll,
+    FirmwareInstructions,
+}
+
+pub(crate) fn repair_action(state: &SecureBootState) -> RepairAction {
+    if !state.efi {
+        return RepairAction::NotUefi;
+    }
+    if !state.keys_present {
+        return RepairAction::NoBundle;
+    }
+    if state.secure_boot_enabled() {
+        return RepairAction::AlreadyActive;
+    }
+    if state.in_setup_mode() {
+        RepairAction::Reenroll
+    } else {
+        RepairAction::FirmwareInstructions
+    }
+}
+
 pub(crate) fn open(
     parent: Option<&gtk::Window>,
     record: Record,
@@ -187,7 +234,7 @@ pub(crate) fn open(
                 key_drop.set_selected(0);
             }
 
-            let current = secureboot::stage(&state, configured.get());
+            let current = wizard_stage(&state, configured.get());
             stage_title.set_text(current.title());
             stage_detail.set_text(current.detail());
             let position = stage_position(current);
@@ -207,16 +254,7 @@ pub(crate) fn open(
             }
 
             let options = options_for();
-            let label = match current {
-                SetupStage::NotUefi => "UEFI required",
-                SetupStage::Keys => options.key_action.label(),
-                SetupStage::Config => "Write configuration",
-                SetupStage::Rebuild => "Rebuild now",
-                SetupStage::ClearKeys | SetupStage::EnableSecureBoot => "Reboot to firmware",
-                SetupStage::Enroll => "Enroll keys",
-                SetupStage::Verify => "Rebuild and re-check",
-                SetupStage::Done => "Close",
-            };
+            let label = next_label(current, &options);
             next_btn.set_label(label);
             next_btn.set_visible(current != SetupStage::Done);
             next_btn.set_sensitive(current != SetupStage::NotUefi);
@@ -335,7 +373,7 @@ pub(crate) fn open(
                 log.set_text(&error);
                 return;
             }
-            match secureboot::stage(&current, configured.get()) {
+            match wizard_stage(&current, configured.get()) {
                 SetupStage::Keys => {
                     let commands = secureboot::setup_commands(&options, &current);
                     run_commands(&ctx, &commands, &log, &on_done);
@@ -353,13 +391,13 @@ pub(crate) fn open(
                     }
                 }
                 SetupStage::ClearKeys | SetupStage::EnableSecureBoot => {
-                    let stage = secureboot::stage(&current, configured.get());
+                    let stage = wizard_stage(&current, configured.get());
                     let log = log.clone();
                     let on_done = on_done.clone();
                     open_firmware_instructions(&dialog, &ctx, stage, &log, &on_done);
                 }
                 SetupStage::Enroll => {
-                    if !current.in_setup_mode() {
+                    if !enrollment_allowed(&current) {
                         log.set_text(
                             "The firmware is not in Setup Mode. Reboot into firmware and reset it before enrolling.",
                         );
@@ -439,29 +477,32 @@ pub(crate) fn open_repair(
     ctx: &BuildContext,
     on_done: Rc<dyn Fn()>,
 ) {
-    if !state.efi {
-        show_message(
-            parent,
-            "UEFI required",
-            "Secure Boot repair needs a UEFI boot.",
-        );
-        return;
-    }
-    if !state.keys_present {
-        show_message(
-            parent,
-            "No key bundle",
-            "There is no key bundle in /var/lib/sbctl. Run Set up Secure Boot first.",
-        );
-        return;
-    }
-    if state.secure_boot_enabled() {
-        show_message(
-            parent,
-            "Secure Boot is already active",
-            "Disable Secure Boot in firmware before repairing the keys.",
-        );
-        return;
+    match repair_action(&state) {
+        RepairAction::NotUefi => {
+            show_message(
+                parent,
+                "UEFI required",
+                "Secure Boot repair needs a UEFI boot.",
+            );
+            return;
+        }
+        RepairAction::NoBundle => {
+            show_message(
+                parent,
+                "No key bundle",
+                "There is no key bundle in /var/lib/sbctl. Run Set up Secure Boot first.",
+            );
+            return;
+        }
+        RepairAction::AlreadyActive => {
+            show_message(
+                parent,
+                "Secure Boot is already active",
+                "Disable Secure Boot in firmware before repairing the keys.",
+            );
+            return;
+        }
+        RepairAction::Reenroll | RepairAction::FirmwareInstructions => {}
     }
 
     let parent_owned = parent.map(|window| window.clone());
@@ -618,5 +659,133 @@ fn run_commands(ctx: &BuildContext, commands: &[String], log: &gtk::Label, on_do
             on_done();
         }
         Err(error) => log.set_text(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secureboot::FirmwareMode;
+
+    fn base() -> SecureBootState {
+        SecureBootState {
+            efi: true,
+            key_bundle: "/var/lib/sbctl".to_string(),
+            ..SecureBootState::default()
+        }
+    }
+
+    fn staged(keys: bool, lanzaboote: bool, mode: FirmwareMode) -> SecureBootState {
+        SecureBootState {
+            keys_present: keys,
+            lanzaboote_active: lanzaboote,
+            firmware_mode: mode,
+            ..base()
+        }
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.1
+    fn the_setup_dialog_opens_at_the_stage_derived_from_live_state() {
+        let mut machine = base();
+        assert_eq!(wizard_stage(&machine, false), SetupStage::Keys);
+        machine.keys_present = true;
+        assert_eq!(wizard_stage(&machine, false), SetupStage::Config);
+        machine.lanzaboote_active = true;
+        assert_eq!(wizard_stage(&machine, true), SetupStage::ClearKeys);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.2
+    fn enrollment_is_not_offered_unless_the_firmware_reports_setup_mode() {
+        let user = staged(true, true, FirmwareMode::User);
+        assert!(!enrollment_allowed(&user));
+        assert_eq!(wizard_stage(&user, true), SetupStage::Done);
+
+        let mut setup = staged(true, true, FirmwareMode::Setup);
+        setup.setup_mode_enabled = Some(true);
+        assert!(enrollment_allowed(&setup));
+        assert_eq!(wizard_stage(&setup, true), SetupStage::Enroll);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.3
+    fn a_user_mode_firmware_with_foreign_keys_offers_only_the_firmware_reset_step() {
+        let mut machine = staged(true, true, FirmwareMode::Disabled);
+        machine.keys_enrolled = Some(false);
+        assert_eq!(wizard_stage(&machine, true), SetupStage::ClearKeys);
+        assert_eq!(
+            next_label(SetupStage::ClearKeys, &SetupOptions::default()),
+            "Reboot to firmware"
+        );
+        assert_eq!(repair_action(&machine), RepairAction::FirmwareInstructions);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.4
+    fn after_enrollment_the_flow_offers_enabling_secure_boot_not_a_key_reset() {
+        let mut machine = staged(true, true, FirmwareMode::Disabled);
+        machine.keys_enrolled = Some(true);
+        assert_eq!(wizard_stage(&machine, true), SetupStage::EnableSecureBoot);
+        assert_eq!(
+            next_label(SetupStage::EnableSecureBoot, &SetupOptions::default()),
+            "Reboot to firmware"
+        );
+        assert_eq!(repair_action(&machine), RepairAction::FirmwareInstructions);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.5
+    fn verification_is_offered_when_secure_boot_is_enforced_and_unsigned_files_exist() {
+        let mut machine = staged(true, true, FirmwareMode::User);
+        machine.keys_enrolled = Some(true);
+        machine.unsigned_files = 2;
+        assert_eq!(wizard_stage(&machine, true), SetupStage::Verify);
+        assert_eq!(
+            next_label(SetupStage::Verify, &SetupOptions::default()),
+            "Rebuild and re-check"
+        );
+        machine.unsigned_files = 0;
+        assert_eq!(wizard_stage(&machine, true), SetupStage::Done);
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.6
+    fn the_done_stage_appears_when_boot_files_are_signed_and_enforcement_is_on() {
+        let mut machine = staged(true, true, FirmwareMode::User);
+        machine.keys_enrolled = Some(true);
+        machine.signed_files = 3;
+        machine.unsigned_files = 0;
+        assert_eq!(wizard_stage(&machine, true), SetupStage::Done);
+        assert_eq!(
+            next_label(SetupStage::Done, &SetupOptions::default()),
+            "Close"
+        );
+    }
+
+    #[test]
+    // INVENTORY: secureboot.5.7
+    fn repair_re_enrolls_in_setup_mode_and_otherwise_shows_the_firmware_instructions() {
+        let mut machine = base();
+        machine.efi = false;
+        assert_eq!(repair_action(&machine), RepairAction::NotUefi);
+
+        let mut machine = base();
+        assert_eq!(repair_action(&machine), RepairAction::NoBundle);
+
+        let mut machine = base();
+        machine.keys_present = true;
+        machine.firmware_mode = FirmwareMode::User;
+        assert_eq!(repair_action(&machine), RepairAction::AlreadyActive);
+
+        let mut machine = base();
+        machine.keys_present = true;
+        machine.setup_mode_enabled = Some(true);
+        assert_eq!(repair_action(&machine), RepairAction::Reenroll);
+
+        let mut machine = base();
+        machine.keys_present = true;
+        machine.setup_mode_enabled = Some(false);
+        assert_eq!(repair_action(&machine), RepairAction::FirmwareInstructions);
     }
 }

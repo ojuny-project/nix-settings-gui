@@ -779,6 +779,11 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.1.1
+    // INVENTORY: inputs.1.2
+    // INVENTORY: inputs.1.4
+    // INVENTORY: inputs.1.6
+    // INVENTORY: inputs.1.7
     fn parses_block_and_dotted_inputs() {
         let doc = document("parse", FLAKE);
         let nixpkgs = input(&doc, "nixpkgs");
@@ -801,6 +806,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.2.1
+    // INVENTORY: inputs.2.5
+    // INVENTORY: inputs.8.1
     fn updates_an_existing_input_in_place() {
         let doc = document("update", FLAKE);
         let mut updated = input(&doc, "home-manager").clone();
@@ -818,6 +826,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.2.4
+    // INVENTORY: inputs.2.6
+    // INVENTORY: inputs.2.10
     fn adds_and_deletes_an_input() {
         let doc = document("add-delete", FLAKE);
         let mut added = FlakeInput::new("foo");
@@ -850,6 +861,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.10.6
+    // INVENTORY: scan.17.5
     fn reads_declared_inputs_from_comments_anywhere() {
         let text = r#"{ ... }: {
   # @inputs name = "foo"; url = "https://example.com/foo";
@@ -868,6 +881,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.4.4
+    // INVENTORY: inputs.4.5
+    // INVENTORY: inputs.4.6
     fn finds_only_missing_declared_inputs() {
         let declared = vec![
             DeclaredInput {
@@ -901,6 +917,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.4.3
     fn adds_all_missing_inputs_in_one_edit() {
         let doc = document("add-all", FLAKE);
         let mut foo = FlakeInput::new("foo");
@@ -918,6 +935,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.2.3
     fn updates_dotted_top_level_inputs() {
         let text = r#"{
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -948,6 +966,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.2.9
     fn creates_inputs_set_when_missing() {
         let text = "{\n  outputs = { ... }: {};\n}\n";
         let doc = document("wrap", text);
@@ -962,6 +981,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: inputs.7.1
     fn reads_direct_inputs_from_metadata() {
         let value: Value = serde_json::from_str(
             r#"{
@@ -978,5 +998,157 @@ mod tests {
             nested_input_names(&value).unwrap(),
             vec!["foo".to_string(), "nixpkgs".to_string()]
         );
+    }
+
+    fn load_text(name: &str, text: &str) -> Result<InputDocument, String> {
+        let dir = std::env::temp_dir().join(format!("nsg-inputs-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("flake.nix");
+        std::fs::write(&path, text).unwrap();
+        load(path.to_str().unwrap())
+    }
+
+    // INVENTORY: inputs.1.3
+    #[test]
+    fn t_inputs_1_3_a_self_input_is_skipped() {
+        let text = r#"{
+  inputs.self.url = "github:owner/repo";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs";
+  outputs = { ... }: {};
+}
+"#;
+        let doc = load_text("self", text).unwrap();
+        let names: Vec<&str> = doc.inputs.iter().map(|input| input.name.as_str()).collect();
+        assert_eq!(names, vec!["nixpkgs"]);
+    }
+
+    // INVENTORY: inputs.1.5
+    #[test]
+    fn t_inputs_1_5_flake_false_submodules_and_lfs_are_read() {
+        let text = r#"{
+  inputs.foo = {
+    url = "github:owner/foo?dir=pkgs";
+    flake = false;
+    submodules = true;
+    lfs = true;
+  };
+  outputs = { ... }: {};
+}
+"#;
+        let doc = load_text("flags", text).unwrap();
+        let foo = input(&doc, "foo");
+        assert!(!foo.flake);
+        assert!(foo.submodules);
+        assert!(foo.lfs);
+    }
+
+    // INVENTORY: inputs.1.8
+    #[test]
+    fn t_inputs_1_8_a_top_level_value_that_is_not() {
+        let error = match load_text("not-attrset", "[ 1 2 ]\n") {
+            Ok(_) => panic!("a non-attribute-set top level must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("not an attribute set"), "{error}");
+    }
+
+    // INVENTORY: inputs.2.2
+    #[test]
+    fn t_inputs_2_2_several_bindings_of_one_input_collapse_into() {
+        let text = r#"{
+  inputs.foo.url = "github:owner/foo";
+  inputs.foo.inputs.nixpkgs.follows = "nixpkgs";
+  outputs = { ... }: {};
+}
+"#;
+        let doc = load_text("collapse", text).unwrap();
+        let mut foo = input(&doc, "foo").clone();
+        foo.url = Some("github:owner/foo2".to_string());
+        let edits = doc.edits_for_upsert(&foo).unwrap();
+        let patched = patch(text, &edits);
+        assert!(rnix::Root::parse(&patched).ok().is_ok());
+        assert_eq!(patched.matches("inputs.foo").count(), 1, "{patched}");
+        assert!(patched.contains("inputs.foo = {"), "{patched}");
+    }
+
+    // INVENTORY: inputs.2.7
+    #[test]
+    fn t_inputs_2_7_flake_false_is_written_when_the_input() {
+        let doc = document("flake-false", FLAKE);
+        let mut foo = FlakeInput::new("foo");
+        foo.url = Some("github:owner/foo".to_string());
+        foo.flake = false;
+        let edits = doc.edits_for_upsert(&foo).unwrap();
+        let patched = patch(FLAKE, &edits);
+        assert!(rnix::Root::parse(&patched).ok().is_ok());
+        assert!(patched.contains("flake = false;"), "{patched}");
+    }
+
+    // INVENTORY: inputs.2.8
+    #[test]
+    fn t_inputs_2_8_an_empty_input_name_or_url_is() {
+        let doc = document("empty-input", FLAKE);
+        let mut empty_name = FlakeInput::new(" ");
+        empty_name.url = Some("github:owner/foo".to_string());
+        assert!(doc.edits_for_upsert(&empty_name).is_err());
+        let mut empty_url = FlakeInput::new("foo");
+        empty_url.url = Some("  ".to_string());
+        assert!(doc.edits_for_upsert(&empty_url).is_err());
+    }
+
+    // INVENTORY: inputs.8.2
+    #[test]
+    fn t_inputs_8_2_clearing_the_description_removes_the_marker() {
+        let doc = document("clear-description", FLAKE);
+        let mut updated = input(&doc, "nixpkgs").clone();
+        updated.description = None;
+        let edits = doc.edits_for_upsert(&updated).unwrap();
+        let patched = patch(FLAKE, &edits);
+        assert!(!patched.contains("@input description"), "{patched}");
+    }
+
+    // INVENTORY: inputs.8.3
+    #[test]
+    fn t_inputs_8_3_quotes_backslashes_and_interpolation_in_a_description() {
+        let doc = document("escape-description", FLAKE);
+        let mut updated = input(&doc, "nixpkgs").clone();
+        updated.description = Some("a \"quote\" a \\ backslash ${x}".to_string());
+        let edits = doc.edits_for_upsert(&updated).unwrap();
+        let patched = patch(FLAKE, &edits);
+        assert!(rnix::Root::parse(&patched).ok().is_ok());
+        assert!(patched.contains("a \\\"quote\\\""), "{patched}");
+        assert!(patched.contains("a \\\\ backslash"), "{patched}");
+        assert!(patched.contains("\\${x}"), "{patched}");
+    }
+
+    // INVENTORY: inputs.8.4
+    #[test]
+    fn t_inputs_8_4_a_description_is_kept_when_only_the() {
+        let doc = document("keep-description", FLAKE);
+        let mut updated = input(&doc, "nixpkgs").clone();
+        updated.url = Some("github:nixos/nixpkgs/nixos-26.05".to_string());
+        let edits = doc.edits_for_upsert(&updated).unwrap();
+        let patched = patch(FLAKE, &edits);
+        assert!(
+            patched.contains("@input description = \"Nix packages\""),
+            "{patched}"
+        );
+    }
+
+    // INVENTORY: inputs.8.5
+    #[test]
+    fn t_inputs_8_5_an_existing_marker_is_replaced_in_place() {
+        let doc = document("replace-description", FLAKE);
+        let mut updated = input(&doc, "nixpkgs").clone();
+        updated.description = Some("Rewritten".to_string());
+        let edits = doc.edits_for_upsert(&updated).unwrap();
+        let patched = patch(FLAKE, &edits);
+        assert_eq!(
+            patched.matches("@input description").count(),
+            1,
+            "{patched}"
+        );
+        assert!(patched.contains("@input description = \"Rewritten\""));
+        assert!(!patched.contains("Nix packages"), "{patched}");
     }
 }

@@ -127,12 +127,17 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.2.1
+    // INVENTORY: mounts.2.7
     fn vfat_needs_an_owner_mapping() {
         assert_eq!(requirements("vfat"), &[Requirement::Owner]);
         assert!(default_options("vfat").contains(&"utf8"));
     }
 
     #[test]
+    // INVENTORY: mounts.2.2
+    // INVENTORY: mounts.2.8
+    // INVENTORY: mounts.2.9
     fn ntfs_needs_a_driver_and_has_no_fsck() {
         assert_eq!(
             requirements("ntfs3"),
@@ -145,12 +150,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.2.3
     fn btrfs_needs_a_subvolume() {
         assert_eq!(requirements("btrfs"), &[Requirement::Subvolume]);
         assert!(default_options("btrfs").contains(&"compress=zstd"));
     }
 
     #[test]
+    // INVENTORY: mounts.2.4
     fn block_types_need_a_trim_policy() {
         for fs_type in ["ext4", "xfs", "f2fs"] {
             assert_eq!(requirements(fs_type), &[Requirement::Trim], "{fs_type}");
@@ -158,6 +165,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.2.5
     fn tmpfs_needs_size_and_mode() {
         assert_eq!(
             requirements("tmpfs"),
@@ -167,6 +175,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.2.10
     fn unknown_types_have_no_requirements() {
         assert!(requirements("iso9660").is_empty());
         assert!(default_options("iso9660").is_empty());
@@ -174,6 +183,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.2.6
     fn flags_missing_owner_mapping() {
         assert_eq!(
             missing_requirements("vfat", &options(&["utf8"])),
@@ -206,11 +216,47 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.2.11
+    fn every_supported_type_writes_its_documented_defaults() {
+        assert_eq!(default_options("vfat"), &["utf8", "shortname=winnt"]);
+        assert_eq!(default_options("exfat"), &["utf8"]);
+        assert_eq!(default_options("ntfs"), &["windows_names"]);
+        assert_eq!(default_options("ntfs3"), &["windows_names"]);
+        assert_eq!(default_options("btrfs"), &["compress=zstd", "noatime"]);
+        assert_eq!(default_options("ext4"), &["noatime"]);
+        assert_eq!(default_options("xfs"), &["noatime"]);
+        assert_eq!(default_options("f2fs"), &["noatime"]);
+        assert!(default_options("tmpfs").is_empty());
+    }
+
+    #[test]
+    fn missing_requirements_are_exactly_the_unsatisfied_ones() {
+        assert_eq!(
+            missing_requirements("ntfs3", &options(&["uid=1000"])),
+            vec![Requirement::Owner]
+        );
+        assert!(
+            missing_requirements("ntfs3", &options(&["uid=1000", "gid=100", "fmask=0077"]))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    // INVENTORY: mounts.3.10
+    fn requirement_labels_name_the_missing_setting() {
+        assert!(Requirement::Owner.label().contains("owner mapping"));
+        assert!(Requirement::Subvolume.label().contains("subvolume"));
+        assert!(Requirement::Trim.label().contains("trim"));
+        assert!(Requirement::Size.label().contains("size"));
+    }
+
+    #[test]
     fn ext4_needs_nothing_extra() {
         assert!(missing_requirements("ext4", &options(&["noatime"])).is_empty());
     }
 
     #[test]
+    // INVENTORY: mounts.4.7
     fn builds_mkfs_commands() {
         assert_eq!(
             mkfs_command("ext4", "/dev/sdb1").as_deref(),

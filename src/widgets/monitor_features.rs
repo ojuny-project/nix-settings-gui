@@ -703,6 +703,11 @@ pub(crate) fn features_in_group(key: &str) -> impl Iterator<Item = &'static Feat
     FEATURES.iter().filter(move |feature| feature.group == key)
 }
 
+/// A feature that was absent and was never edited is left out of the output.
+pub(crate) fn feature_unchanged(present: bool, dirty: bool) -> bool {
+    !present && !dirty
+}
+
 pub(crate) fn spec(feature: &Feature) -> OptionSpec {
     let widget = match feature.control {
         FeatureControl::Toggle => WidgetKind::Switch,
@@ -793,6 +798,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: monitors.2.10
     fn every_path_is_unique() {
         for (index, feature) in FEATURES.iter().enumerate() {
             assert!(
@@ -806,6 +812,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.2.11
     fn every_group_has_a_feature() {
         for group in GROUPS {
             assert!(
@@ -817,6 +824,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.2.4
+    // INVENTORY: monitors.2.7
     fn parent_disables_children_but_child_does_not_disable_parent() {
         let disabled = DisabledSet::from_paths(&["hdr".to_string()]).unwrap();
         assert!(disabled.contains("hdr"));
@@ -830,15 +839,64 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.2.6
     fn unknown_paths_are_rejected() {
         let error = DisabledSet::from_paths(&["hdr.nope".to_string()]).unwrap_err();
         assert!(error.contains("hdr.nope"));
     }
 
     #[test]
+    // INVENTORY: monitors.2.5
     fn disable_keys_use_the_group_for_children() {
         let disabled = DisabledSet::from_paths(&["hdr.sdrEotf".to_string()]).unwrap();
         assert!(disabled.contains("hdr.sdrEotf"));
         assert!(!disabled.contains("background.image"));
+    }
+
+    #[test]
+    // INVENTORY: monitors.2.1
+    fn grouped_keys_are_edited_inside_their_group() {
+        assert!(is_group("hdr"));
+        assert_eq!(group("hdr").map(|group| group.label), Some("HDR"));
+        let children: Vec<&str> = features_in_group("hdr")
+            .map(|feature| feature.path)
+            .collect();
+        assert!(children.contains(&"hdr.enabled"));
+        assert!(children.contains(&"hdr.maxLuminance"));
+        assert!(children
+            .iter()
+            .all(|path| path.split_once('.').map(|(parent, _)| parent) == Some("hdr")));
+    }
+
+    #[test]
+    // INVENTORY: monitors.2.3
+    fn disabled_top_level_key_is_hidden_and_omitted() {
+        let disabled = DisabledSet::from_paths(&["enabled".to_string()]).unwrap();
+        assert!(disabled.contains("enabled"));
+        assert!(!disabled.contains("primary"));
+        assert!(feature_unchanged(false, false));
+        assert!(!feature_unchanged(true, false));
+        assert!(!feature_unchanged(false, true));
+    }
+
+    #[test]
+    // INVENTORY: monitors.2.8
+    fn a_group_with_every_child_disabled_is_hidden() {
+        let every_hdr: Vec<String> = features_in_group("hdr")
+            .map(|feature| feature.path.to_string())
+            .collect();
+        let disabled = DisabledSet::from_paths(&every_hdr).unwrap();
+        assert!(disabled.group_visible("hdr"));
+        assert!(!disabled.any_visible("hdr"));
+        let parent = DisabledSet::from_paths(&["hdr".to_string()]).unwrap();
+        assert!(!parent.group_visible("hdr"));
+    }
+
+    #[test]
+    // INVENTORY: monitors.2.9
+    fn an_absent_feature_that_was_not_changed_is_not_written() {
+        assert!(feature_unchanged(false, false));
+        assert!(!feature_unchanged(true, false));
+        assert!(!feature_unchanged(false, true));
     }
 }

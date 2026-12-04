@@ -486,6 +486,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: metadata.7.5
     fn registry_command_is_impure_and_applies_the_extractor() {
         let command = eval_command(
             std::path::Path::new("/tmp/dms.nix"),
@@ -514,12 +515,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: metadata.2.7
     fn host_system_is_a_nix_triple() {
         let system = host_system();
         assert!(system.contains('-'), "{system}");
     }
 
     #[test]
+    // INVENTORY: metadata.9.3
     fn plugin_settings_command_passes_the_plugin_id() {
         let command = eval_command(
             std::path::Path::new("/tmp/dms-settings.nix"),
@@ -572,6 +575,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: metadata.1.1
+    // INVENTORY: metadata.1.2
+    // INVENTORY: metadata.1.4
     fn parses_targets() {
         assert_eq!(Target::parse("fp"), Some(Target::FlakeParts));
         assert_eq!(
@@ -617,6 +623,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: metadata.4.3
+    // INVENTORY: gui.21.2
     fn find_default_reads_pretty_printed_value() {
         let json = r#"{"config_name":"nixos:x","path":"services","options":[
             {"name":"openssh","path":"services.openssh","segments":["services","openssh"],
@@ -646,5 +654,420 @@ mod tests {
         let detail: OptionDetail = serde_json::from_str(json).unwrap();
         assert_eq!(detail.value.as_deref(), Some("true"));
         assert_eq!(detail.declarations[0].line, 5);
+    }
+
+    // INVENTORY: metadata.1.3
+    #[test]
+    fn t_metadata_1_3_a_nixos_home_or_darwin_target_without() {
+        assert!(Target::parse("nixos").is_none());
+        assert!(Target::parse("home").is_none());
+        assert!(Target::parse("darwin").is_none());
+        assert!(Target::parse("hm:x570").is_none());
+        assert!(Target::parse("hm").is_none());
+    }
+
+    // INVENTORY: metadata.1.5
+    #[test]
+    fn t_metadata_1_5_hm_requires_both_the_host_and_the() {
+        assert_eq!(
+            Target::parse("hm:x570:den").map(|target| target.as_arg()),
+            Some("hm:x570:den".to_string())
+        );
+        assert!(Target::parse("hm:x570:").is_some());
+        assert!(Target::parse("hm").is_none());
+    }
+
+    fn stub_dir(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "nsg-metadata-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    struct PathGuard(Option<std::ffi::OsString>);
+
+    impl PathGuard {
+        fn prepend(dir: &std::path::Path) -> Self {
+            let old = std::env::var_os("PATH");
+            let joined = match &old {
+                Some(old) => format!("{}:{}", dir.display(), old.to_string_lossy()),
+                None => dir.display().to_string(),
+            };
+            std::env::set_var("PATH", joined);
+            Self(old)
+        }
+
+        fn only(dir: &std::path::Path) -> Self {
+            let old = std::env::var_os("PATH");
+            std::env::set_var("PATH", dir);
+            Self(old)
+        }
+    }
+
+    impl Drop for PathGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(old) => std::env::set_var("PATH", old),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+    }
+
+    fn write_script(dir: &std::path::Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+
+    fn nix_stub(dir: &std::path::Path, output: &str) {
+        let body = format!("#!/bin/sh\ncat {}\n", dir.join("stdout.json").display());
+        std::fs::write(dir.join("stdout.json"), output).unwrap();
+        write_script(dir, "nix", &body);
+    }
+
+    fn failing_nix_stub(dir: &std::path::Path, message: &str) {
+        let body = format!("#!/bin/sh\necho \"{message}\" >&2\nexit 1\n");
+        write_script(dir, "nix", &body);
+    }
+
+    const CHILD_OPTION: &str = r#"{"name":"services","path":"services","segments":["services"],
+        "type":"namespace","description":"","read_only":false,"visible":true,
+        "internal":false,"set":false,"has_children":true}"#;
+
+    // INVENTORY: metadata.2.1
+    #[test]
+    fn t_metadata_2_1_enumerate_returns_the_direct_children_of_a() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("enumerate");
+        nix_stub(&dir, &format!(r#"{{"options":[{CHILD_OPTION}]}}"#));
+        let _path = PathGuard::prepend(&dir);
+        let options = enumerate("/flake", &Target::FlakeParts, &[]).unwrap();
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].name, "services");
+        assert!(options[0].has_children);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.2.2
+    #[test]
+    fn t_metadata_2_2_detail_returns_the_value_declarations_and_definitions() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("detail");
+        nix_stub(
+            &dir,
+            r#"{"config_name":"nixos:x","path":"services.openssh.enable","value":"true",
+                "declarations":[{"file":"/etc/nixos/configuration.nix","line":5,"column":3}],
+                "definitions":[{"file":"/etc/nixos/configuration.nix","line":5,"column":3,"value":"true"}]}"#,
+        );
+        let _path = PathGuard::prepend(&dir);
+        let detail = detail(
+            "/flake",
+            &Target::Nixos("x".to_string()),
+            &[
+                "services".to_string(),
+                "openssh".to_string(),
+                "enable".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(detail.value.as_deref(), Some("true"));
+        assert_eq!(detail.declarations.len(), 1);
+        assert_eq!(detail.definitions.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.2.3
+    #[test]
+    fn t_metadata_2_3_all_options_returns_every_option_path_for() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("all");
+        nix_stub(
+            &dir,
+            r#"{"paths":["services.openssh.enable","services.pipewire.enable"]}"#,
+        );
+        let _path = PathGuard::prepend(&dir);
+        let paths = all_options("/flake", &Target::FlakeParts).unwrap();
+        assert_eq!(
+            paths,
+            ["services.openssh.enable", "services.pipewire.enable"]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.2.4
+    #[test]
+    fn t_metadata_2_4_a_non_zero_nix_exit_returns_nix() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("failing");
+        failing_nix_stub(&dir, "attribute 'nope' missing");
+        let _path = PathGuard::prepend(&dir);
+        let error = enumerate("/flake", &Target::FlakeParts, &[]).unwrap_err();
+        assert_eq!(error, "nix eval failed: attribute 'nope' missing");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.2.5
+    #[test]
+    fn t_metadata_2_5_output_that_is_not_json_returns_cannot() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("not-json");
+        nix_stub(&dir, "this is not json");
+        let _path = PathGuard::prepend(&dir);
+        let error = enumerate("/flake", &Target::FlakeParts, &[]).unwrap_err();
+        assert!(error.starts_with("cannot parse nix output"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.2.6
+    #[test]
+    fn t_metadata_2_6_the_eval_command_passes_impure_apply_and() {
+        let command = eval_command(
+            std::path::Path::new("/tmp/options.nix"),
+            OPTIONS_APPLY,
+            &[
+                ("NSG_FLAKE_PATH", "/repo"),
+                ("NSG_TARGET", "fp"),
+                ("NSG_PATH_JSON", "[]"),
+                ("NSG_DETAIL", "false"),
+                ("NSG_FULL", "false"),
+            ],
+        );
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.iter().any(|arg| arg == "--impure"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "--apply" && pair[1] == OPTIONS_APPLY));
+        let envs: Vec<String> = command
+            .get_envs()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        for name in [
+            "NSG_FLAKE_PATH",
+            "NSG_TARGET",
+            "NSG_PATH_JSON",
+            "NSG_DETAIL",
+            "NSG_FULL",
+        ] {
+            assert!(envs.iter().any(|env| env == name), "missing {name}");
+        }
+    }
+
+    // INVENTORY: metadata.4.1
+    #[test]
+    fn t_metadata_4_1_default_expression_enumerates_the_parent_path_and() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("default");
+        nix_stub(
+            &dir,
+            r#"{"options":[{"name":"openssh","path":"services.openssh","segments":["services","openssh"],
+                "type":"submodule","description":"","read_only":false,"visible":true,
+                "internal":false,"set":false,"has_children":true,"default":"{ enable = true; }"}]}"#,
+        );
+        let _path = PathGuard::prepend(&dir);
+        let default = default_expression(
+            "/flake",
+            &Target::Nixos("x".to_string()),
+            &["services".to_string(), "openssh".to_string()],
+        )
+        .unwrap();
+        assert_eq!(default, "{ enable = true; }");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.4.2
+    #[test]
+    fn t_metadata_4_2_an_empty_path_is_rejected() {
+        let error = default_expression("/flake", &Target::FlakeParts, &[]).unwrap_err();
+        assert_eq!(error, "empty option path");
+    }
+
+    // INVENTORY: metadata.6.1
+    #[test]
+    fn t_metadata_6_1_a_nix_eval_failure_surfaces_the_stderr() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("eval-fail");
+        failing_nix_stub(&dir, "error: attribute 'nope' missing");
+        let _path = PathGuard::prepend(&dir);
+        let error = eval_script(std::path::Path::new("/tmp/x.nix"), "f: f", &[]).unwrap_err();
+        assert_eq!(error, "nix eval failed: error: attribute 'nope' missing");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.6.2
+    #[test]
+    fn t_metadata_6_2_a_missing_nix_binary_surfaces_failed_to() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("no-nix");
+        let _path = PathGuard::only(&dir);
+        let error = eval_script(std::path::Path::new("/tmp/x.nix"), "f: f", &[]).unwrap_err();
+        assert!(error.starts_with("failed to run nix: "), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.6.3
+    #[test]
+    fn t_metadata_6_3_output_that_is_not_utf_8_is() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("bad-utf8");
+        write_script(&dir, "nix", "#!/bin/sh\nprintf '\\377\\376'\n");
+        let _path = PathGuard::prepend(&dir);
+        let error = eval_script(std::path::Path::new("/tmp/x.nix"), "f: f", &[]).unwrap_err();
+        assert!(error.starts_with("nix output was not utf8: "), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.7.1
+    #[test]
+    fn t_metadata_7_1_the_registry_extractor_reads_dux_plugin_registry() {
+        let extractor = include_str!("nix/dms-plugins-to-json.nix");
+        let dux = extractor.find("\"dux-plugin-registry\"").unwrap();
+        let legacy = extractor.find("\"dms-plugin-registry\"").unwrap();
+        let plugins = extractor.find("\"dms-plugins\"").unwrap();
+        assert!(dux < legacy && legacy < plugins);
+    }
+
+    // INVENTORY: metadata.7.2
+    #[test]
+    fn t_metadata_7_2_the_legacy_dms_plugin_registry_and_dms() {
+        let extractor = include_str!("nix/dms-plugins-to-json.nix");
+        assert!(extractor.contains("\"dms-plugin-registry\""));
+        assert!(extractor.contains("\"dms-plugins\""));
+        assert!(extractor.contains("if found == [] then null else builtins.head found"));
+    }
+
+    // INVENTORY: metadata.7.3
+    #[test]
+    fn t_metadata_7_3_each_plugin_carries_its_id_and_optional() {
+        let payload: PluginsPayload = serde_json::from_str(
+            r#"{"plugins":[{"id":"bar","name":"Bar","description":"d","category":"c",
+                "repo":"r","settings":"Settings.qml"},{"id":"bare"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(payload.plugins[0].id, "bar");
+        assert_eq!(payload.plugins[0].name.as_deref(), Some("Bar"));
+        assert_eq!(payload.plugins[0].settings.as_deref(), Some("Settings.qml"));
+        assert_eq!(payload.plugins[1].id, "bare");
+        assert!(payload.plugins[1].name.is_none());
+    }
+
+    // INVENTORY: metadata.7.4
+    #[test]
+    fn t_metadata_7_4_a_flake_with_no_shell_input_yields() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("no-shell");
+        nix_stub(&dir, r#"{"plugins":[]}"#);
+        let _path = PathGuard::prepend(&dir);
+        assert!(dms_plugins("/flake").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.8.1
+    #[test]
+    fn t_metadata_8_1_the_wallpaper_set_parses_directory_selected_default() {
+        let set: WallpaperSet = serde_json::from_str(
+            r#"{"directory":"/walls","selected":"a.png","default":"d.png",
+                "storePath":"/nix/store/x","drvPath":"/nix/store/x.drv",
+                "presets":[{"name":"p","label":"P","path":"/p.png"}],
+                "user":[{"name":"u","label":"U","path":"/u.png"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(set.directory, "/walls");
+        assert_eq!(set.selected, "a.png");
+        assert_eq!(set.default_path, "d.png");
+        assert_eq!(set.store_path, "/nix/store/x");
+        assert_eq!(set.drv_path, "/nix/store/x.drv");
+        assert_eq!(set.presets[0].name, "p");
+        assert_eq!(set.user[0].name, "u");
+    }
+
+    // INVENTORY: metadata.8.2
+    #[test]
+    fn t_metadata_8_2_a_store_path_that_already_exists_is() {
+        assert_eq!(realize_wallpapers("/tmp", ""), None);
+        assert_eq!(realize_wallpapers("/tmp", "/nix/store/x.drv"), None);
+    }
+
+    // INVENTORY: metadata.8.3
+    #[test]
+    fn t_metadata_8_3_an_empty_output_path_or_drv_path() {
+        assert_eq!(realize_wallpapers("", ""), None);
+        assert_eq!(realize_wallpapers("", "/nix/store/x.drv"), None);
+        assert_eq!(realize_wallpapers("/nix/store/missing-nsg", ""), None);
+    }
+
+    // INVENTORY: metadata.8.4
+    #[test]
+    fn t_metadata_8_4_a_failing_nix_store_realise_is_ignored() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("nix-store");
+        write_script(&dir, "nix-store", "#!/bin/sh\necho boom >&2\nexit 1\n");
+        let _path = PathGuard::prepend(&dir);
+        let warning =
+            realize_wallpapers("/nix/store/missing-nsg-wall", "/nix/store/x.drv").unwrap();
+        assert!(warning.contains("could not be built"), "{warning}");
+        assert!(warning.contains("boom"), "{warning}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.8.5
+    #[test]
+    fn t_metadata_8_5_a_raw_fallback_set_leaves_the_generated() {
+        let set: WallpaperSet = serde_json::from_str("{}").unwrap();
+        assert!(set.directory.is_empty());
+        assert!(set.store_path.is_empty());
+        assert!(set.drv_path.is_empty());
+        assert!(set.presets.is_empty());
+        assert!(set.user.is_empty());
+        assert!(set.warning.is_empty());
+    }
+
+    // INVENTORY: metadata.9.1
+    #[test]
+    fn t_metadata_9_1_the_plugin_settings_extractor_returns_the_settings() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("settings");
+        nix_stub(
+            &dir,
+            r#"{"id":"p","settings":"Item { settingKey: \"x\" }"}"#,
+        );
+        let _path = PathGuard::prepend(&dir);
+        let qml = dms_plugin_settings("/flake", "p").unwrap().unwrap();
+        assert!(qml.contains("settingKey"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.9.2
+    #[test]
+    fn t_metadata_9_2_a_plugin_without_a_settings_file_returns() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("no-settings");
+        nix_stub(&dir, r#"{"id":"p"}"#);
+        let _path = PathGuard::prepend(&dir);
+        assert!(dms_plugin_settings("/flake", "p").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // INVENTORY: metadata.9.4
+    #[test]
+    fn t_metadata_9_4_a_parse_failure_is_reported_rather_than() {
+        let _lock = crate::TEST_PATH_LOCK.lock().unwrap();
+        let dir = stub_dir("bad-settings");
+        nix_stub(&dir, "not json");
+        let _path = PathGuard::prepend(&dir);
+        let error = dms_plugin_settings("/flake", "p").unwrap_err();
+        assert!(error.starts_with("cannot parse nix output"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

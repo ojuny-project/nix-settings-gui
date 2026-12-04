@@ -22,6 +22,37 @@ type Done = Rc<dyn Fn(&[String])>;
 type CommitScanTask = Box<dyn FnOnce() -> Result<Vec<ref_suggest::CommitEntry>, String> + Send>;
 type CommitDone = Rc<dyn Fn(&[ref_suggest::CommitEntry])>;
 
+/// The subtitle of the nixpkgs source row.
+fn source_subtitle(input: Option<&FlakeInput>) -> String {
+    match input {
+        Some(input) => {
+            let url = input.url.clone().unwrap_or_default();
+            if url.is_empty() {
+                "No URL set".to_string()
+            } else {
+                url
+            }
+        }
+        None => "No nixpkgs input is declared in flake.nix".to_string(),
+    }
+}
+
+/// The subtitle of the pinned revision row.
+fn pinned_subtitle(locked: Option<&flake_lock::LockedInput>) -> String {
+    match locked {
+        Some(locked) => {
+            let rev = locked
+                .rev
+                .as_deref()
+                .map(short_rev)
+                .unwrap_or_else(|| "unknown".to_string());
+            let date = locked.last_modified.map(format_time).unwrap_or_default();
+            format!("{rev}{date}")
+        }
+        None => "Not present in flake.lock".to_string(),
+    }
+}
+
 /// The nixpkgs card shown above the regular input list.
 pub(super) fn section(app: &Rc<App>, document: &InputDocument) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
@@ -37,25 +68,13 @@ pub(super) fn section(app: &Rc<App>, document: &InputDocument) -> adw::Preferenc
 
     match &input {
         Some(input) => {
-            let url = input.url.clone().unwrap_or_default();
-            row.set_subtitle(if url.is_empty() { "No URL set" } else { &url });
+            row.set_subtitle(&source_subtitle(Some(input)));
             button.set_label("Configure");
             let base = app.base.borrow().clone();
             let locked = flake_lock::read_input_in(Path::new(&base), nixpkgs_model::INPUT_NAME);
             let pinned = adw::ActionRow::new();
             pinned.set_title("Pinned revision");
-            match locked {
-                Some(locked) => {
-                    let rev = locked
-                        .rev
-                        .as_deref()
-                        .map(short_rev)
-                        .unwrap_or_else(|| "unknown".to_string());
-                    let date = locked.last_modified.map(format_time).unwrap_or_default();
-                    pinned.set_subtitle(&format!("{rev}{date}"));
-                }
-                None => pinned.set_subtitle("Not present in flake.lock"),
-            }
+            pinned.set_subtitle(&pinned_subtitle(locked.as_ref()));
             lock_row = Some(pinned);
             if let Some(status) = app
                 .input_checks
@@ -74,7 +93,7 @@ pub(super) fn section(app: &Rc<App>, document: &InputDocument) -> adw::Preferenc
             }
         }
         None => {
-            row.set_subtitle("No nixpkgs input is declared in flake.nix");
+            row.set_subtitle(&source_subtitle(None));
             button.set_label("Add nixpkgs");
         }
     }
@@ -719,6 +738,26 @@ fn bind_switch(
     });
 }
 
+fn empty_scan_message<T>(values: &[T]) -> Option<&'static str> {
+    if values.is_empty() {
+        Some("Scan returned no results")
+    } else {
+        None
+    }
+}
+
+fn cached_scan_values<T: Clone>(cache: &HashMap<String, Vec<T>>, key: &str) -> Option<Vec<T>> {
+    cache.get(key).cloned()
+}
+
+fn store_scan_values<T: Clone>(cache: &mut HashMap<String, Vec<T>>, key: String, values: &[T]) {
+    cache.insert(key, values.to_vec());
+}
+
+fn scan_button_sensitive(running: bool) -> bool {
+    !running
+}
+
 fn run_scan(
     button: &gtk::Button,
     error: &gtk::Label,
@@ -740,7 +779,7 @@ fn run_scan(
                 return;
             }
         };
-        if let Some(values) = cache.borrow().get(&key).cloned() {
+        if let Some(values) = cached_scan_values(&cache.borrow(), &key) {
             done(&values);
             return;
         }
@@ -748,7 +787,7 @@ fn run_scan(
         let error = error.clone();
         let cache = cache.clone();
         let done = done.clone();
-        button.set_sensitive(false);
+        button.set_sensitive(scan_button_sensitive(true));
         let (sender, receiver) = async_channel::bounded(1);
         std::thread::spawn(move || {
             let _ = sender.send_blocking(task());
@@ -758,11 +797,13 @@ fn run_scan(
                 .recv()
                 .await
                 .unwrap_or_else(|_| Err("scan stopped unexpectedly".to_string()));
-            button.set_sensitive(true);
+            button.set_sensitive(scan_button_sensitive(false));
             match result {
-                Ok(values) if values.is_empty() => error.set_text("Scan returned no results"),
+                Ok(values) if empty_scan_message(&values).is_some() => {
+                    error.set_text("Scan returned no results")
+                }
                 Ok(values) => {
-                    cache.borrow_mut().insert(key, values.clone());
+                    store_scan_values(&mut cache.borrow_mut(), key, &values);
                     done(&values);
                 }
                 Err(message) => error.set_text(&message),
@@ -798,7 +839,7 @@ fn run_commit_scan(
                 return;
             }
         };
-        if let Some(values) = cache.borrow().get(&key).cloned() {
+        if let Some(values) = cached_scan_values(&cache.borrow(), &key) {
             done(&values);
             return;
         }
@@ -806,7 +847,7 @@ fn run_commit_scan(
         let error = error.clone();
         let cache = cache.clone();
         let done = done.clone();
-        button.set_sensitive(false);
+        button.set_sensitive(scan_button_sensitive(true));
         let (sender, receiver) = async_channel::bounded(1);
         std::thread::spawn(move || {
             let _ = sender.send_blocking(task());
@@ -816,11 +857,13 @@ fn run_commit_scan(
                 .recv()
                 .await
                 .unwrap_or_else(|_| Err("scan stopped unexpectedly".to_string()));
-            button.set_sensitive(true);
+            button.set_sensitive(scan_button_sensitive(false));
             match result {
-                Ok(values) if values.is_empty() => error.set_text("Scan returned no results"),
+                Ok(values) if empty_scan_message(&values).is_some() => {
+                    error.set_text("Scan returned no results")
+                }
                 Ok(values) => {
-                    cache.borrow_mut().insert(key, values.clone());
+                    store_scan_values(&mut cache.borrow_mut(), key, &values);
                     done(&values);
                 }
                 Err(message) => error.set_text(&message),
@@ -1449,6 +1492,162 @@ fn open_dialog(app: &Rc<App>, existing: Option<FlakeInput>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    // INVENTORY: inputs.9.1
+    fn t_inputs_9_1_the_nixpkgs_card_shows_the_declared_url_or_no_url_set() {
+        let mut input = FlakeInput::new("nixpkgs");
+        input.url = Some("github:NixOS/nixpkgs".to_string());
+        assert_eq!(source_subtitle(Some(&input)), "github:NixOS/nixpkgs");
+        input.url = None;
+        assert_eq!(source_subtitle(Some(&input)), "No URL set");
+        input.url = Some("   ".to_string());
+        assert_eq!(source_subtitle(Some(&input)), "   ");
+    }
+
+    #[test]
+    // INVENTORY: inputs.9.2
+    fn t_inputs_9_2_an_absent_nixpkgs_is_reported() {
+        assert_eq!(
+            source_subtitle(None),
+            "No nixpkgs input is declared in flake.nix"
+        );
+    }
+
+    #[test]
+    // INVENTORY: inputs.9.3
+    fn t_inputs_9_3_the_pinned_revision_is_shortened_to_eight_characters() {
+        assert_eq!(
+            short_rev("7fd4004d0511991fff3a0524856a9be09e28c5f0"),
+            "7fd4004d"
+        );
+        assert_eq!(short_rev("abc"), "abc");
+        assert_eq!(short_rev(""), "");
+    }
+
+    #[test]
+    // INVENTORY: inputs.9.4
+    fn t_inputs_9_4_a_missing_lock_entry_is_reported() {
+        assert_eq!(pinned_subtitle(None), "Not present in flake.lock");
+        let locked = flake_lock::LockedInput {
+            rev: Some("7fd4004d0511991fff3a0524856a9be09e28c5f0".to_string()),
+            last_modified: None,
+            ..flake_lock::LockedInput::default()
+        };
+        assert_eq!(pinned_subtitle(Some(&locked)), "7fd4004d");
+    }
+
+    #[test]
+    // INVENTORY: inputs.9.5
+    fn t_inputs_9_5_the_date_is_formatted_as_yyyy_mm_dd() {
+        let text = format_time(1791734076);
+        let date = text.strip_prefix(" · ").unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(date.len(), 10, "{text}");
+        assert_eq!(date.as_bytes().get(4), Some(&b'-'));
+        assert_eq!(date.as_bytes().get(7), Some(&b'-'));
+        assert!(date
+            .chars()
+            .enumerate()
+            .all(|(index, ch)| index == 4 || index == 7 || ch.is_ascii_digit()));
+    }
+
+    #[test]
+    // INVENTORY: inputs.10.6
+    fn t_inputs_10_6_a_commit_overrides_the_branch_or_tag_selector() {
+        let mut state = FormState {
+            kind: "github".to_string(),
+            owner: "NixOS".to_string(),
+            repo: "nixpkgs".to_string(),
+            selector: "nixos-unstable".to_string(),
+            selector_kind: "tag".to_string(),
+            ..FormState::default()
+        };
+        state.commit = "a3a3dda3bacf61e8a39258a0ed9c924eeca8e293".to_string();
+        match build_ref(&state).unwrap() {
+            FlakeRef::Github { selector, .. } => {
+                assert_eq!(selector.as_deref(), Some(state.commit.as_str()))
+            }
+            other => panic!("unexpected reference {other:?}"),
+        }
+        state.commit.clear();
+        match build_ref(&state).unwrap() {
+            FlakeRef::Github { selector, .. } => {
+                assert_eq!(selector.as_deref(), Some("nixos-unstable"))
+            }
+            other => panic!("unexpected reference {other:?}"),
+        }
+    }
+
+    #[test]
+    // INVENTORY: inputs.11.8
+    fn t_inputs_11_8_an_empty_result_reports_scan_returned_no_results() {
+        assert_eq!(
+            empty_scan_message::<String>(&[]),
+            Some("Scan returned no results")
+        );
+        assert_eq!(empty_scan_message(&["nixpkgs".to_string()]), None);
+    }
+
+    #[test]
+    // INVENTORY: inputs.9.6
+    fn t_inputs_9_6_changing_the_url_does_not_rewrite_flake() {
+        let dir = std::env::temp_dir().join(format!("nsg-nixpkgs-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let flake = dir.join("flake.nix");
+        let lock = dir.join("flake.lock");
+        let text = "{ inputs = { nixpkgs.url = \"github:NixOS/nixpkgs\"; }; outputs = { self, ... }: {}; }\n";
+        std::fs::write(&flake, text).unwrap();
+        let lock_text = "{\"nodes\":{}}\n";
+        std::fs::write(&lock, lock_text).unwrap();
+        let start = text.find("github:NixOS/nixpkgs").unwrap();
+        let edit = crate::edit::PendingEdit {
+            file: flake.display().to_string(),
+            start,
+            end: start + "github:NixOS/nixpkgs".len(),
+            value: "github:NixOS/nixpkgs/nixos-unstable".to_string(),
+        };
+        crate::edit::apply(&[edit], dir.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), lock_text);
+        let written = std::fs::read_to_string(&flake).unwrap();
+        assert!(written.contains("nixos-unstable"), "{written}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // INVENTORY: inputs.11.1
+    fn t_inputs_11_1_a_scan_never_starts_on_focus_or() {
+        let source = include_str!("nixpkgs.rs");
+        let start = source.find("fn run_scan(").unwrap();
+        let end = source.find("fn set_text(").unwrap();
+        let body = &source[start..end];
+        assert!(body.contains("connect_clicked"), "{body}");
+        assert!(!body.contains("connect_focus"), "{body}");
+        assert!(!body.contains("search_changed"), "{body}");
+    }
+
+    #[test]
+    // INVENTORY: inputs.11.7
+    fn t_inputs_11_7_scan_results_are_cached_per_request_key() {
+        let mut cache: HashMap<String, Vec<String>> = HashMap::new();
+        store_scan_values(&mut cache, "owner:a".to_string(), &["one".to_string()]);
+        store_scan_values(&mut cache, "owner:b".to_string(), &["two".to_string()]);
+        assert_eq!(
+            cached_scan_values(&cache, "owner:a"),
+            Some(vec!["one".to_string()])
+        );
+        assert_eq!(
+            cached_scan_values(&cache, "owner:b"),
+            Some(vec!["two".to_string()])
+        );
+        assert_eq!(cached_scan_values(&cache, "owner:c"), None);
+    }
+
+    #[test]
+    // INVENTORY: inputs.11.9
+    fn t_inputs_11_9_a_running_scan_disables_its_button() {
+        assert!(!scan_button_sensitive(true));
+        assert!(scan_button_sensitive(false));
+    }
 
     #[test]
     #[ignore = "needs a display; run with `cargo test -- --ignored`"]

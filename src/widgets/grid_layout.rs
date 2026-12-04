@@ -237,6 +237,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.3
     fn repack_settles_committed_tiles_downward() {
         let tiles = vec![
             TileInput {
@@ -256,6 +257,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.1
     fn repack_first_fits_unplaced_tiles() {
         let tiles = vec![
             TileInput {
@@ -274,6 +276,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.4
+    // INVENTORY: grid.2.5
     fn drop_repack_pushes_the_occupant_down() {
         let tiles = vec![
             TileInput {
@@ -312,6 +316,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.6
     fn repack_clamps_width_to_columns() {
         let tiles = vec![TileInput {
             cell: Some(rect(0, 0, 99, 1)),
@@ -323,6 +328,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.7
     fn repack_reports_overflow_as_none() {
         let tiles = vec![
             TileInput {
@@ -340,6 +346,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.8
     fn compact_pulls_cells_up_to_the_top() {
         let mut cells = vec![rect(0, 5, 1, 1), rect(1, 5, 1, 1)];
         grid_compact(&mut cells);
@@ -355,11 +362,15 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.2.2
     fn first_fit_places_below_the_stack_when_full() {
         let taken = vec![rect(0, 0, 1, 1)];
         assert_eq!(grid_first_fit(&taken, 1, 1, 1), rect(0, 1, 1, 1));
     }
     #[test]
+    // INVENTORY: grid.4.1
+    // INVENTORY: grid.4.2
+    // INVENTORY: grid.4.5
     fn grid_tile_nix_writes_fields_then_placement() {
         let fields = vec![("small".to_string(), "true".to_string())];
         let out = grid_tile_fields_nix(
@@ -377,6 +388,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.4.4
     fn grid_tile_nix_omits_enabled_when_absent() {
         let out = grid_tile_fields_nix("clock", 10, rect(0, 0, 3, 2), true, None, &[]);
         assert_eq!(
@@ -386,6 +398,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.4.3
     fn grid_tile_nix_omits_placement_for_grouped_tiles() {
         let fields = vec![("group".to_string(), "\"quickTiles\"".to_string())];
         let out = grid_tile_fields_nix(
@@ -403,6 +416,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.4.6
     fn grid_tile_nix_quotes_awkward_field_keys() {
         let fields = vec![("daily ".to_string(), "true".to_string())];
         let out = grid_tile_fields_nix("daily ", 1000, rect(0, 0, 1, 1), true, None, &fields);
@@ -413,6 +427,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.3.7
     fn grid_clamp_cell_shrinks_into_the_grid() {
         assert_eq!(grid_clamp_cell(rect(7, -2, 9, 0), 4), rect(0, 0, 4, 1));
         assert_eq!(grid_clamp_cell(rect(5, 3, 2, 4), 6), rect(4, 3, 2, 4));

@@ -691,6 +691,10 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: dsl.1.1
+    // INVENTORY: dsl.3.1
+    // INVENTORY: dsl.3.3
+    // INVENTORY: dsl.3.4
     fn parses_menu_marker() {
         let text = "/* @menu\n displayname = \"Audio\";\n icon = \"audio-card-symbolic\";\n order = 40;\n systems = [ \"x570\" \"webhost\" ];\n hidden = false;\n*/";
         let (kind, d) = parse_comment(text).unwrap();
@@ -739,6 +743,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.4.7
     fn parses_option_marker() {
         let text = "/* @option widget = \"dropdown\"; label = \"Time zone\"; choices = [ \"Europe/Amsterdam\" \"UTC\" ]; */";
         let (kind, d) = parse_comment(text).unwrap();
@@ -775,6 +780,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.4.5
     fn parses_generic_widget_directives() {
         let text = "/* @option widget = \"keybinds\"; bindFields = [ \"key\" \"command\" ]; bindFieldTypes = [ \"list\" \"str\" ]; bindPreview = [ \"key\" ]; bindSort = [ \"command\" ]; bindKeyField = \"command\"; */";
         let (_, d) = parse_comment(text).unwrap();
@@ -875,6 +881,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.4.6
     fn parses_users_home_manager_flag() {
         let text = "/* @option widget = \"users\"; homeManager = true; */";
         let (_, d) = parse_comment(text).unwrap();
@@ -897,6 +904,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.2.2
+    // INVENTORY: dsl.2.3
+    // INVENTORY: dsl.4.3
     fn parses_numeric_and_bool_keys() {
         let d =
             Directives::parse("min = -1.5; max = 100; step = 0.5; digits = 2; advanced = true;")
@@ -910,6 +920,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.1.4
     fn parses_hash_line_comments() {
         let (kind, d) =
             parse_comment("# @option widget = \"packages\"; label = \"Base\";").unwrap();
@@ -921,6 +932,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.1.5
     fn ignores_plain_comments() {
         assert!(parse_comment("/* just a note */").is_none());
         assert!(parse_marker("# not a marker").is_none());
@@ -928,12 +940,15 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.1.3
     fn marker_requires_word_boundary() {
         assert!(parse_marker("@optionwidget = 1;").is_none());
         assert!(parse_marker("@option").is_some());
     }
 
     #[test]
+    // INVENTORY: dsl.6.2
+    // INVENTORY: dsl.6.4
     fn parses_visibility_dependency() {
         let text = "/* @option widget = \"switch\"; visibleWhen.path = \"services.pipewire.enable\"; visibleWhen.equals = true; visibleWhen.notEquals = false; */";
         let (kind, d) = parse_comment(text).unwrap();
@@ -946,6 +961,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.6.5
+    // INVENTORY: dsl.6.6
+    // INVENTORY: dsl.6.7
     fn visibility_holds_by_truthiness_and_equality() {
         let truthy = Visibility {
             path: "a".into(),
@@ -1007,6 +1025,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.6.3
+    // INVENTORY: dsl.6.9
     fn visibility_equals_accepts_a_list() {
         let text = "/* @option widget = \"text\"; visibleWhen.path = \"ojuny.gpu\"; visibleWhen.equals = [ \"hybrid-intel-nvidia\" \"hybrid-amd-nvidia\" ]; */";
         let (_, d) = parse_comment(text).unwrap();
@@ -1036,6 +1056,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.8.2
+    // INVENTORY: dsl.8.4
+    // INVENTORY: dsl.8.5
     fn parses_snippet_marker() {
         let text = "/* @snippet\n   name = \"keybind\";\n   label = \"Add keybind\";\n   snippet = ''\n     # @option widget = \"text\";\n     keybinds.\"%%keys%%\" = \"%%action%%\";\n   '';\n   placeholders.keys.label = \"Keys\";\n*/";
         let (kind, d) = parse_comment(text).unwrap();
@@ -1052,6 +1075,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.8.6
     fn parses_insert_marker() {
         let text = "/* @insert name = \"keybind\"; group = \"Keybinds\"; order = 10; */";
         let (kind, d) = parse_comment(text).unwrap();
@@ -1063,6 +1087,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.4.8
     fn parses_table_and_bespoke_widget_directives() {
         let text = "/* @option widget = \"table-attrset\"; columns = [ \"enable\" \"url\" ]; columnTypes = [ \"bool\" \"str\" ]; keyEditable = true; firstValueEditable = true; maxColumns = 3; groupOrder = 20; */";
         let (kind, d) = parse_comment(text).unwrap();
@@ -1078,6 +1103,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.5.1
     fn parses_bespoke_widget_names() {
         assert_eq!(WidgetKind::parse("table-list"), Some(WidgetKind::TableList));
         assert_eq!(
@@ -1108,6 +1134,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.4.2
+    // INVENTORY: dsl.5.3
     fn unknown_widget_name_yields_none_spec() {
         let d = Directives::parse("widget = \"no-such-widget\"; label = \"X\";").unwrap();
         let opt = OptionSpec::from_directives(&d);
@@ -1116,6 +1144,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dsl.7.1
+    // INVENTORY: dsl.7.2
     fn parses_table_item_marker() {
         let (kind, d) =
             parse_comment("/* @table-item label = \"Main\"; hidden = true; */").unwrap();
@@ -1123,6 +1153,246 @@ mod tests {
         let spec = OptionSpec::from_directives(&d);
         assert_eq!(spec.label.as_deref(), Some("Main"));
         assert!(spec.hidden);
+    }
+
+    // INVENTORY: dsl.1.6
+    #[test]
+    fn t_dsl_1_6_a_marker_with_an_unparseable_body_is() {
+        assert!(parse_comment("/* @option widget = ; */").is_none());
+        assert!(parse_marker("@option label = ;").is_none());
+    }
+
+    // INVENTORY: dsl.2.1
+    #[test]
+    fn t_dsl_2_1_the_marker_body_is_wrapped_in_braces() {
+        let d = Directives::parse("label = \"x\"; min = -1;").unwrap();
+        assert_eq!(d.string("label").as_deref(), Some("x"));
+        assert_eq!(d.number("min"), Some(-1.0));
+    }
+
+    // INVENTORY: dsl.2.4
+    #[test]
+    fn t_dsl_2_4_a_value_that_is_not_a_literal() {
+        let d = Directives::parse("label = \"${x}\"; fn = x: x; ok = 1;").unwrap();
+        assert!(d.get("label").is_none());
+        assert!(d.get("fn").is_none());
+        assert_eq!(d.int("ok"), Some(1));
+    }
+
+    // INVENTORY: dsl.2.5
+    #[test]
+    fn t_dsl_2_5_a_body_that_is_not_an_attribute() {
+        assert!(Directives::parse("x").is_err());
+    }
+
+    // INVENTORY: dsl.2.6
+    #[test]
+    fn t_dsl_2_6_an_empty_body_parses_as_an_empty_directive_set() {
+        let directives = Directives::parse("").unwrap();
+        assert!(directives.iter().next().is_none());
+    }
+
+    // INVENTORY: dsl.2.7
+    #[test]
+    fn t_dsl_2_7_a_repeated_key_resolves_to_the_last() {
+        let d = Directives::parse("label = \"a\"; label = \"b\";").unwrap();
+        assert_eq!(d.string("label").as_deref(), Some("b"));
+    }
+
+    // INVENTORY: dsl.3.2
+    #[test]
+    fn t_dsl_3_2_a_missing_order_falls_back_to_1000() {
+        let menu = crate::model::MenuModel {
+            file: "modules/system.nix".into(),
+            spec: MenuSpec::from_directives(
+                &Directives::parse("displayname = \"System\";").unwrap(),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(menu.order(), 1000);
+    }
+
+    // INVENTORY: dsl.3.5
+    #[test]
+    fn t_dsl_3_5_a_key_with_the_wrong_literal_type() {
+        let d = Directives::parse("order = \"ten\"; hidden = \"yes\";").unwrap();
+        let menu = MenuSpec::from_directives(&d);
+        assert_eq!(menu.order, None);
+        assert!(!menu.hidden);
+    }
+
+    // INVENTORY: dsl.3.6
+    #[test]
+    fn t_dsl_3_6_a_missing_displayname_falls_back_to_the() {
+        let menu = crate::model::MenuModel {
+            file: "modules/audio.nix".into(),
+            ..Default::default()
+        };
+        assert_eq!(menu.display_name(), "audio");
+    }
+
+    // INVENTORY: dsl.4.1
+    #[test]
+    fn t_dsl_4_1_the_widget_name_is_matched_case_insensitively() {
+        assert_eq!(WidgetKind::parse("SWITCH"), Some(WidgetKind::Switch));
+        assert_eq!(WidgetKind::parse("DropDown"), Some(WidgetKind::Dropdown));
+    }
+
+    // INVENTORY: dsl.4.4
+    #[test]
+    fn t_dsl_4_4_digits_and_rows_clamp_at_0_maxcolumns() {
+        let d = Directives::parse("digits = -3; rows = -1; maxColumns = 0; width = 0;").unwrap();
+        let opt = OptionSpec::from_directives(&d);
+        assert_eq!(opt.digits, Some(0));
+        assert_eq!(opt.rows, Some(0));
+        assert_eq!(opt.max_columns, Some(1));
+        assert_eq!(opt.width_chars, Some(1));
+    }
+
+    // INVENTORY: dsl.5.2
+    #[test]
+    fn t_dsl_5_2_the_aliases_nixos_modules_hm_modules_homemanagermodules() {
+        for (alias, kind) in [
+            ("nixos-modules", WidgetKind::NixosModules),
+            ("hm-modules", WidgetKind::HmModules),
+            ("homemanagermodules", WidgetKind::HmModules),
+            ("icons", WidgetKind::IconTheme),
+            ("cursors", WidgetKind::CursorTheme),
+            ("secure-boot", WidgetKind::SecureBoot),
+            ("mount", WidgetKind::Mounts),
+        ] {
+            assert_eq!(WidgetKind::parse(alias), Some(kind), "{alias}");
+        }
+    }
+
+    // INVENTORY: dsl.5.4
+    #[test]
+    fn t_dsl_5_4_names_are_trimmed_and_lowercased_before_matching() {
+        assert_eq!(WidgetKind::parse("  Switch  "), Some(WidgetKind::Switch));
+        assert_eq!(
+            WidgetKind::parse("\tICON-THEME\n"),
+            Some(WidgetKind::IconTheme)
+        );
+    }
+
+    // INVENTORY: dsl.6.1
+    #[test]
+    fn t_dsl_6_1_visiblewhen_without_a_path_produces_no_visibility() {
+        let d = Directives::parse("widget = \"switch\"; visibleWhen.equals = true;").unwrap();
+        assert_eq!(OptionSpec::from_directives(&d).visible_when, None);
+    }
+
+    // INVENTORY: dsl.6.8
+    #[test]
+    fn t_dsl_6_8_equals_and_notequals_must_both_hold_when() {
+        let vis = Visibility {
+            path: "a".into(),
+            equals: Some("1".into()),
+            equals_any: Vec::new(),
+            not_equals: Some("2".into()),
+        };
+        assert!(vis.holds(Some("1")));
+        assert!(!vis.holds(Some("2")));
+        assert!(!vis.holds(Some("3")));
+    }
+
+    // INVENTORY: dsl.8.1
+    #[test]
+    fn t_dsl_8_1_a_snippet_requires_a_name_and_is() {
+        let text = "/* @snippet label = \"No name\"; snippet = \"x\"; */\n{ a = 1; }\n";
+        let scan = crate::scan::scan_file(std::path::Path::new("test.nix"), text);
+        assert!(scan.snippets.is_empty());
+    }
+
+    // INVENTORY: dsl.8.3
+    #[test]
+    fn t_dsl_8_3_label_defaults_to_the_snippet_name() {
+        let d = Directives::parse("name = \"keybind\"; snippet = \"x\";").unwrap();
+        assert_eq!(SnippetSpec::from_directives(&d).label, "keybind");
+    }
+
+    // INVENTORY: dsl.8.8
+    #[test]
+    fn t_dsl_8_8_the_body_falls_back_to_body_when() {
+        let d = Directives::parse("name = \"x\"; body = \"fallback\";").unwrap();
+        assert_eq!(SnippetSpec::from_directives(&d).body, "fallback");
+    }
+
+    fn presets(text: &str) -> Vec<(WidgetPresetSpec, Vec<PresetFieldSpec>)> {
+        let source = format!("{text}\n{{ }}");
+        let root = rnix::Root::parse(&source).ok().expect("preset file parses");
+        crate::scan::find_widget_presets(&source, root.syntax())
+    }
+
+    // INVENTORY: dsl.9.3
+    #[test]
+    fn t_dsl_9_3_the_defaults_subtree_is_collected_as_key() {
+        let text =
+            "/* @widget-preset id = \"bar\"; defaults.enabled = true; defaults.order = 3; */";
+        let found = presets(text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].0.defaults,
+            vec![
+                ("enabled".to_string(), Lit::Bool(true)),
+                ("order".to_string(), Lit::Int(3)),
+            ]
+        );
+    }
+
+    // INVENTORY: dsl.9.4
+    #[test]
+    fn t_dsl_9_4_a_preset_field_requires_both_preset_and() {
+        let missing_name =
+            "/* @widget-preset id = \"bar\"; */\n/* @widget-preset-field preset = \"bar\"; */";
+        assert_eq!(presets(missing_name)[0].1.len(), 0);
+        let missing_preset =
+            "/* @widget-preset id = \"bar\"; */\n/* @widget-preset-field name = \"clock\"; */";
+        assert_eq!(presets(missing_preset)[0].1.len(), 0);
+    }
+
+    // INVENTORY: dsl.9.5
+    #[test]
+    fn t_dsl_9_5_fields_are_matched_to_their_preset_by() {
+        let text = "/* @widget-preset-field preset = \"bar\"; name = \"clock\"; */\n/* @widget-preset id = \"bar\"; */";
+        let found = presets(text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1[0].name, "clock");
+    }
+
+    // INVENTORY: dsl.9.6
+    #[test]
+    fn t_dsl_9_6_a_field_naming_another_preset_is_not() {
+        let text = "/* @widget-preset id = \"bar\"; */\n/* @widget-preset-field preset = \"dock\"; name = \"clock\"; */";
+        let found = presets(text);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].1.is_empty());
+    }
+
+    // INVENTORY: dsl.10.2
+    #[test]
+    fn t_dsl_10_2_a_declaration_requires_both_name_and_url() {
+        let text = r#"{
+  # @inputs name = "foo";
+  /* @inputs url = "github:foo/bar"; */
+  value = 1;
+}
+"#;
+        let scan = crate::scan::scan_file(std::path::Path::new("test.nix"), text);
+        assert!(scan.declared_inputs.is_empty());
+    }
+
+    // INVENTORY: dsl.10.3
+    #[test]
+    fn t_dsl_10_3_a_declaration_with_an_empty_name_or() {
+        let text = r#"{
+  # @inputs name = "  "; url = "github:foo/bar";
+  /* @inputs name = "foo"; url = ""; */
+  value = 1;
+}
+"#;
+        let scan = crate::scan::scan_file(std::path::Path::new("test.nix"), text);
+        assert!(scan.declared_inputs.is_empty());
     }
 }
 

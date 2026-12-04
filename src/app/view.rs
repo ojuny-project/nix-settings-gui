@@ -498,6 +498,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: gui.9.4
+    // INVENTORY: gui.9.10
     fn back_from_a_page_returns_to_its_grid() {
         assert_eq!(page(GridPlace::Home).back(), GridLevel::Home);
         assert_eq!(

@@ -1,6 +1,6 @@
 use super::basic::build_entry;
 use super::editor::Editor;
-use super::nix::entry_text;
+use super::nix::{entry_text, quote};
 use crate::dsl::OptionSpec;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -371,8 +371,27 @@ fn apply_theme_filter(
 /// row shows the scheme's sixteen colors and its name; the written value is the
 /// short scheme name. With no palettes bundled (plain `cargo test`, or a build
 /// without TINTED_SCHEMES_DIR) it degrades to a labeled text entry.
+pub(crate) fn theme_uses_text_entry(scheme_count: usize) -> bool {
+    scheme_count == 0
+}
+
+pub(crate) fn theme_current_value(value_text: &str) -> String {
+    entry_text(value_text)
+}
+
+pub(crate) fn theme_preview_index(current: &str, names: &[&str]) -> usize {
+    names.iter().position(|name| *name == current).unwrap_or(0)
+}
+
+pub(crate) fn theme_nix_value(name: &str) -> String {
+    quote(name)
+}
+
+pub(crate) const NO_SCHEMES_WARNING: &str =
+    "No schemes bundled: set TINTED_SCHEMES_DIR and rebuild";
+
 pub(crate) fn build_theme(value_text: &str) -> Editor {
-    if schemes::SCHEMES.is_empty() {
+    if theme_uses_text_entry(schemes::SCHEMES.len()) {
         return theme_text_fallback(value_text);
     }
 
@@ -380,7 +399,7 @@ pub(crate) fn build_theme(value_text: &str) -> Editor {
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.set_hexpand(true);
-    let current = Rc::new(RefCell::new(entry_text(value_text)));
+    let current = Rc::new(RefCell::new(theme_current_value(value_text)));
 
     let list = gtk::ListBox::new();
     list.add_css_class("theme-list");
@@ -409,10 +428,8 @@ pub(crate) fn build_theme(value_text: &str) -> Editor {
     let preview_host = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let initial = {
         let name = current.borrow().clone();
-        schemes::SCHEMES
-            .iter()
-            .position(|(scheme, _)| *scheme == name.as_str())
-            .unwrap_or(0)
+        let names: Vec<&str> = schemes::SCHEMES.iter().map(|(scheme, _)| *scheme).collect();
+        theme_preview_index(&name, &names)
     };
     show_preview(&preview_host, initial);
 
@@ -652,9 +669,7 @@ pub(crate) fn theme_text_fallback(value_text: &str) -> Editor {
     entry.connect_changed(move |_| {
         *current_watch.borrow_mut() = entry_watch.text().to_string();
     });
-    let warning = gtk::Label::new(Some(
-        "No schemes bundled: set TINTED_SCHEMES_DIR and rebuild",
-    ));
+    let warning = gtk::Label::new(Some(NO_SCHEMES_WARNING));
     warning.set_xalign(0.0);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.set_hexpand(true);
@@ -749,6 +764,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: style.1.1
     fn bundled_schemes_populated_when_env_provided() {
         if option_env!("TINTED_SCHEMES_DIR").is_none() {
             return;
@@ -773,7 +789,130 @@ mod tests {
         assert_eq!(colors[15], "#552200");
     }
 
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "nsg-scheme-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    fn palette_text() -> String {
+        let mut text = String::from("palette:\n");
+        for index in 0..16 {
+            let value = format!("#{:02x}{:02x}{:02x}", index, index, index);
+            text.push_str(&format!("  base{index:02X}: \"{value}\"\n"));
+        }
+        text
+    }
+
     #[test]
+    // INVENTORY: flake.15.1
+    fn t_flake_15_1_the_build_script_warns_when() {
+        let warning = build_support::scheme_warning(None, false).unwrap();
+        assert!(warning.contains("TINTED_SCHEMES_DIR"));
+        assert!(warning.contains("unset"));
+        assert!(build_support::scheme_warning(Some("/tmp/palettes"), true).is_none());
+    }
+
+    #[test]
+    // INVENTORY: flake.15.2
+    fn t_flake_15_2_the_build_script_warns_when_the() {
+        assert_eq!(
+            build_support::scheme_warning(Some("/tmp/empty"), false).as_deref(),
+            Some("/tmp/empty yielded no base16 schemes; check layout")
+        );
+    }
+
+    #[test]
+    // INVENTORY: flake.15.3
+    fn t_flake_15_3_the_build_script_writes_schemes_rs() {
+        let palette = std::array::from_fn(|_| "#000000".to_string());
+        let schemes = build_support::sorted_deduped(vec![
+            ("Stub".to_string(), palette.clone()),
+            ("Alpha".to_string(), palette.clone()),
+            ("Stub".to_string(), palette),
+        ]);
+        let names: Vec<&str> = schemes.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["Alpha", "Stub"]);
+    }
+
+    #[test]
+    // INVENTORY: flake.15.4
+    fn t_flake_15_4_upper_case_palette_keys_are_read() {
+        let lower = palette_text().to_lowercase();
+        let mixed = palette_text();
+        let (_, lower_colors) = build_support::parse_scheme_text(&lower, "base16-lower").unwrap();
+        let (_, mixed_colors) = build_support::parse_scheme_text(&mixed, "base16-mixed").unwrap();
+        assert_eq!(lower_colors, mixed_colors);
+        let all_caps = mixed.replace("base0F", "BASE0F");
+        assert!(build_support::parse_scheme_text(&all_caps, "base16-caps").is_none());
+    }
+
+    #[test]
+    // INVENTORY: flake.15.5
+    fn t_flake_15_5_only_yaml_files_under_a_base16() {
+        let root = temp_root("layout");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let body = palette_text();
+        std::fs::write(root.join("base16-a.yaml"), &body).unwrap();
+        std::fs::write(root.join("base16-b.yml"), &body).unwrap();
+        std::fs::write(root.join("other.yaml"), &body).unwrap();
+        std::fs::write(root.join("sub/base16-c.yaml"), &body).unwrap();
+        let mut found = Vec::new();
+        build_support::collect(&root, &mut found);
+        let mut names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["a", "b", "c"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: flake.15.6
+    fn t_flake_15_6_a_palette_value_that_is_not_six() {
+        let short = palette_text().replace("#000000", "#12345");
+        let junk = palette_text().replace("#000000", "#zzzzzz");
+        assert!(build_support::parse_scheme_text(&short, "base16-short").is_none());
+        assert!(build_support::parse_scheme_text(&junk, "base16-junk").is_none());
+    }
+
+    #[test]
+    // INVENTORY: flake.15.8
+    fn t_flake_15_8_a_missing_or_unparsable_style() {
+        let root = temp_root("manifest");
+        std::fs::create_dir_all(&root).unwrap();
+        let missing = build_support::load_style_manifest(&root.join("missing.json"));
+        assert!(missing.fonts.is_empty());
+        assert!(missing.icons.is_empty());
+        assert!(missing.cursors.is_empty());
+        let broken = root.join("manifest.json");
+        std::fs::write(&broken, "{").unwrap();
+        let parsed = build_support::load_style_manifest(&broken);
+        assert!(parsed.fonts.is_empty());
+        assert!(parsed.icons.is_empty());
+        assert!(parsed.cursors.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // INVENTORY: flake.15.9
+    fn t_flake_15_9_the_build_reruns_when_tinted() {
+        let directives = build_support::rerun_directives(std::path::Path::new("/tmp/catalog"));
+        assert_eq!(
+            directives,
+            [
+                "cargo:rerun-if-env-changed=TINTED_SCHEMES_DIR",
+                "cargo:rerun-if-changed=/tmp/catalog",
+                "cargo:rerun-if-changed=/tmp/catalog/manifest.json",
+            ]
+        );
+    }
+
+    #[test]
+    // INVENTORY: style.1.5
     fn variant_split_groups_under_meaningful_prefixes() {
         let all = [
             "aroz-con-dulce",
@@ -850,6 +989,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.1.3
     fn grouped_rows_show_only_the_variant() {
         let metas = vec![
             SchemeMeta {
@@ -877,6 +1017,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.1.4
     fn nested_categories_collapse_into_the_shortest_parent() {
         let mut metas = vec![
             SchemeMeta {
@@ -913,6 +1054,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.1.6
     fn category_headers_are_prettified() {
         assert_eq!(pretty_category("catppuccin"), "Catppuccin");
         assert_eq!(pretty_category("everforest-dark"), "Everforest dark");
@@ -956,6 +1098,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.1.10
     fn scheme_css_covers_ui_and_code() {
         let css = scheme_css(3, &stub_palette());
         assert!(!css.contains(".theme-swatch"));
@@ -976,6 +1119,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: style.1.7
     fn theme_filter_hides_rows_and_headers() {
         if gtk::init().is_err() {
             eprintln!("skipping theme filter runtime check: no display");
@@ -1028,5 +1172,30 @@ mod tests {
             .all(|scheme| !scheme.row.is_visible()));
         assert!(!rows.groups[0].header.is_visible());
         assert_eq!(rows.scheme_rows[0].name.as_str(), "nord");
+    }
+
+    #[test]
+    // INVENTORY: style.1.2
+    fn with_no_schemes_the_control_falls_back_to_a_text_entry_and_shows_the_rebuild_warning() {
+        assert!(theme_uses_text_entry(0));
+        assert!(!theme_uses_text_entry(1));
+        assert!(NO_SCHEMES_WARNING.contains("TINTED_SCHEMES_DIR"));
+        assert!(NO_SCHEMES_WARNING.contains("rebuild"));
+    }
+
+    #[test]
+    // INVENTORY: style.1.8
+    fn a_current_value_missing_from_the_catalog_is_still_selected() {
+        let names = ["nord", "catppuccin-mocha"];
+        assert_eq!(theme_current_value("\"My Scheme\""), "My Scheme");
+        assert_eq!(theme_preview_index("My Scheme", &names), 0);
+        assert_eq!(theme_preview_index("catppuccin-mocha", &names), 1);
+    }
+
+    #[test]
+    // INVENTORY: style.1.9
+    fn to_nix_writes_the_selected_scheme_name() {
+        assert_eq!(theme_nix_value("Catppuccin Mocha"), "\"Catppuccin Mocha\"");
+        assert_eq!(theme_nix_value("a\"b"), "\"a\\\"b\"");
     }
 }

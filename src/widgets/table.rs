@@ -306,6 +306,24 @@ pub(crate) fn grid_remove_row(grid: &gtk::Grid, row: i32) {
     }
 }
 
+/// The cells a row writes, one per configured column. Fields that are not in
+/// `columns` have no slot and are therefore never serialized.
+fn fields_in_columns(
+    columns: &[String],
+    fields: &[(String, String)],
+) -> Vec<(String, Option<String>)> {
+    columns
+        .iter()
+        .map(|column| {
+            let value = fields
+                .iter()
+                .find(|(key, _)| key == column)
+                .map(|(_, value)| value.clone());
+            (column.clone(), value)
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn make_table_row(
     parent: &TableParent<'_>,
@@ -358,15 +376,15 @@ pub(crate) fn make_table_row(
     }
 
     let mut cells = Vec::new();
+    let planned = fields_in_columns(columns, &scan_row.fields);
     for (index, column) in columns.iter().enumerate() {
         let hint = type_hints.get(index).copied().flatten();
         let widen = widens.get(index).copied().unwrap_or(false);
-        let (field_key, field_value) = scan_row
-            .fields
-            .iter()
-            .find(|(key, _)| key == column)
+        let (field_key, field_value) = planned
+            .get(index)
             .cloned()
-            .unwrap_or_else(|| (column.clone(), empty_cell_literal(hint)));
+            .unwrap_or_else(|| (column.clone(), None));
+        let field_value = field_value.unwrap_or_else(|| empty_cell_literal(hint));
         let is_first = index == 0;
 
         let cell_key = gtk::Entry::new();
@@ -731,6 +749,10 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: table.5.1
+    // INVENTORY: table.5.2
+    // INVENTORY: table.5.5
+    // INVENTORY: table.5.6
     fn craftapps_rows_lock_names_and_edit_first_cell() {
         assert!(table_row_identity_locked(false, false));
         assert!(!table_row_identity_locked(false, true));
@@ -742,6 +764,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: table.2.1
+    // INVENTORY: table.2.6
     fn cell_widget_kind_prefers_value_then_type_hint() {
         let bool_hint = Some(value::ValueKind::Bool);
         assert_eq!(cell_widget_kind("null", bool_hint), WidgetKind::Switch);
@@ -767,6 +791,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: table.6.2
     fn empty_cell_literals_follow_the_column_hint() {
         assert_eq!(
             empty_cell_literal(value_hint(value::ValueKind::Bool)),
@@ -796,6 +821,33 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: table.7.7
+    fn t_table_7_7_fields_that_are_not_in_columns_are() {
+        let columns = ["enable".to_string(), "name".to_string()];
+        let fields = [
+            ("enable".to_string(), "true".to_string()),
+            ("name".to_string(), "\"YouTube\"".to_string()),
+            ("extra".to_string(), "\"dropped\"".to_string()),
+        ];
+        assert_eq!(
+            fields_in_columns(&columns, &fields),
+            vec![
+                ("enable".to_string(), Some("true".to_string())),
+                ("name".to_string(), Some("\"YouTube\"".to_string())),
+            ]
+        );
+        assert!(fields_in_columns(&columns, &fields)
+            .iter()
+            .all(|(key, _)| key != "extra"));
+        assert_eq!(
+            fields_in_columns(&["missing".to_string()], &fields),
+            vec![("missing".to_string(), None)]
+        );
+    }
+
+    #[test]
+    // INVENTORY: table.2.2
+    // INVENTORY: table.2.3
     fn column_type_tokens_map_to_value_kinds() {
         assert_eq!(column_type_hint("bool"), value_hint(value::ValueKind::Bool));
         assert_eq!(
@@ -831,6 +883,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: table.2.4
+    // INVENTORY: table.2.5
     fn column_type_hints_align_positionally_with_columns() {
         let columns = ["enable".to_string(), "value".to_string()];
         let declared = ["bool".to_string(), "str".to_string()];
@@ -862,5 +916,54 @@ mod tests {
             ]
         );
         assert_eq!(column_type_hints(None, &columns, None), vec![None, None]);
+    }
+
+    // INVENTORY: table.3.1
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_table_3_1_an_icon_column_shows_a_preview_and() {
+        if gtk::init().is_err() {
+            eprintln!("skipping icon column runtime check: no display");
+            return;
+        }
+        let ctx = BuildContext {
+            icon: Some(crate::widgets::IconActions {
+                add: Rc::new(|_: &Path, _: &Path| -> Result<PathBuf, String> {
+                    Ok(PathBuf::from("/tmp/copied.png"))
+                }),
+            }),
+            ..BuildContext::default()
+        };
+        let cell = CellContext {
+            module_dir: PathBuf::from("/repo/modules/06-utility"),
+            icon_dir: PathBuf::from("/repo/modules/06-utility/icons"),
+            choices: None,
+        };
+        let editor = build_cell("null", Some(ColumnKind::Icon), &ctx, &cell);
+        let Editor::Icon { root, .. } = &editor else {
+            panic!("expected an icon cell");
+        };
+        let preview = root
+            .first_child()
+            .expect("the icon cell has a preview")
+            .downcast::<gtk::Box>()
+            .expect("the preview is a box");
+        assert_eq!(preview.tooltip_text().as_deref(), Some("No icon"));
+        let add = root
+            .last_child()
+            .expect("the icon cell has a button")
+            .downcast::<gtk::Button>()
+            .expect("the last child is the add button");
+        assert_eq!(add.label().as_deref(), Some("Add icon"));
+    }
+
+    // INVENTORY: table.3.4
+    #[test]
+    fn t_table_3_4_without_icondir_the_directory_is_icons_beside() {
+        let directory = icon_dir(
+            &OptionSpec::default(),
+            Path::new("/repo/modules/06-utility"),
+        );
+        assert_eq!(directory, PathBuf::from("/repo/modules/06-utility/icons"));
     }
 }

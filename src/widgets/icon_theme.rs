@@ -121,12 +121,19 @@ fn preview(
             .css_classes(["dim-label", "caption"])
             .build(),
     );
-    if let Some(theme) = theme {
-        root.append(&icon_grid(&theme, 32, 4));
-    } else {
-        root.append(&asset_grid(previews, 40, 4));
+    match style_choice::preview_source(installed, !previews.is_empty()) {
+        style_choice::PreviewSource::Live => {
+            if let Some(theme) = theme {
+                root.append(&icon_grid(&theme, 32, 4));
+            }
+        }
+        _ => root.append(&asset_grid(previews, 40, 4)),
     }
     root.upcast()
+}
+
+pub(crate) fn icon_variant_offered(entry_variant: &str, requested: Option<&str>) -> bool {
+    requested.is_none_or(|variant| variant == entry_variant)
 }
 
 pub(crate) fn build_icon_theme(
@@ -137,10 +144,8 @@ pub(crate) fn build_icon_theme(
     let mut items = Vec::new();
     let roots = theme_catalog::roots();
     for entry in style_catalog::icon_themes() {
-        if let Some(variant) = spec.variant.as_deref() {
-            if entry.variant != variant {
-                continue;
-            }
+        if !icon_variant_offered(entry.variant, spec.variant.as_deref()) {
+            continue;
         }
         let theme = theme_catalog::find_in(&roots, entry.value);
         let installed = theme.is_some();
@@ -164,4 +169,40 @@ pub(crate) fn build_icon_theme(
         items,
         "Search installed and available icon themes",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // INVENTORY: style.3.1
+    // INVENTORY: style.3.2
+    // INVENTORY: style.3.7
+    fn the_variant_filter_keeps_only_the_requested_entries() {
+        assert!(icon_variant_offered("dark", Some("dark")));
+        assert!(!icon_variant_offered("light", Some("dark")));
+        assert!(icon_variant_offered("light", Some("light")));
+        assert!(!icon_variant_offered("dark", Some("light")));
+        assert!(icon_variant_offered("dark", None));
+        assert!(icon_variant_offered("light", None));
+    }
+
+    #[test]
+    // INVENTORY: style.3.4
+    // INVENTORY: style.3.5
+    fn an_installed_theme_previews_live_sample_icons() {
+        assert_eq!(
+            style_choice::preview_source(true, false),
+            style_choice::PreviewSource::Live
+        );
+        assert_eq!(
+            style_choice::preview_source(false, true),
+            style_choice::PreviewSource::Baked
+        );
+        assert_eq!(
+            style_choice::preview_source(false, false),
+            style_choice::PreviewSource::Placeholder
+        );
+    }
 }

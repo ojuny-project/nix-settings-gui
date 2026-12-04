@@ -88,7 +88,10 @@ The marker reference covers widgets, choices, tables, and templates in
   `nix-settings-gui-minimal` package to leave them out. The generic keybinds,
   wallpaper, facter, docker, and grid widgets stay available.
 - Options come from the module system, so annotations inside `lib.mkMerge`, a
-  list of attribute sets, `map`, or `forEach` are dropped.
+  list of attribute sets, `map`, `forEach`, `lib.optionalAttrs` or a `lib.mkIf`
+  body are dropped. The scanner does not descend into lists or apply nodes, so
+  keep annotated assignments in a plain attribute set and let those expressions
+  gate unannotated logic.
 - Freeform settings need a descriptor sidecar.
 - Changes are staged until Save, and a parse failure aborts the whole save.
 

@@ -63,6 +63,13 @@ fn table_record(value: &str, columns: &[&str], types: &[&str]) -> Record {
 
 #[test]
 #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+// INVENTORY: table.1.2
+// INVENTORY: table.1.3
+// INVENTORY: table.1.5
+// INVENTORY: table.5.3
+// INVENTORY: table.6.4
+// INVENTORY: table.7.1
+// INVENTORY: table.7.2
 fn table_grid_aligns_columns_and_reindexes_on_remove() {
     if gtk::init().is_err() {
         eprintln!("skipping table grid runtime check: no display");
@@ -262,6 +269,196 @@ fn table_grid_keeps_locked_labels_and_single_column_captions() {
     assert!(
         !grid_cells(&grid).contains(&(0, 0)),
         "no caption over locked labels"
+    );
+}
+
+#[gtk::test]
+#[ignore = "needs a display; run with `cargo test -- --ignored`"]
+// INVENTORY: table.1.1
+// INVENTORY: table.1.4
+// INVENTORY: table.1.6
+// INVENTORY: table.4.1
+// INVENTORY: table.4.2
+// INVENTORY: table.4.4
+// INVENTORY: table.5.4
+// INVENTORY: table.6.1
+// INVENTORY: table.6.3
+// INVENTORY: table.6.5
+// INVENTORY: table.7.3
+// INVENTORY: table.7.4
+// INVENTORY: table.7.5
+// INVENTORY: table.7.6
+// INVENTORY: table.8.1
+// INVENTORY: table.8.2
+// INVENTORY: table.8.3
+// INVENTORY: table.8.4
+// INVENTORY: table.8.5
+fn table_widget_layer_covers_layout_columns_actions_and_comments() {
+    let raw_record = Record {
+        value: "{ }".to_string(),
+        spec: OptionSpec {
+            widget: Some(WidgetKind::TableAttrset),
+            ..OptionSpec::default()
+        },
+        ..Record::default()
+    };
+    assert!(matches!(
+        build_table(&raw_record, &BuildContext::default(), false),
+        Editor::Raw { .. }
+    ));
+
+    let list_record = Record {
+        value: "[ { name = \"a\"; value = \"x\"; } ]".to_string(),
+        spec: OptionSpec {
+            widget: Some(WidgetKind::TableList),
+            columns: Some(vec!["name".into(), "value".into()]),
+            column_types: Some(vec!["str".into(), "str".into()]),
+            ..OptionSpec::default()
+        },
+        ..Record::default()
+    };
+    let list_editor = build_table(&list_record, &BuildContext::default(), true);
+    let list_root = list_editor.root().downcast::<gtk::Box>().unwrap();
+    let list_grid = list_root
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Grid>()
+        .unwrap();
+    let static_first = grid_child(&list_grid, 0, 1).unwrap();
+    assert!(static_first.clone().downcast::<gtk::Box>().is_ok());
+    assert!(static_first.downcast::<gtk::Entry>().is_err());
+
+    let hidden_record = table_record(
+        "{ /* @table-item hidden = true; */ b = { enable = true; }; a = { enable = false; }; }",
+        &["enable"],
+        &["bool"],
+    );
+    let normal = build_table(&hidden_record, &BuildContext::default(), false);
+    let Editor::Table { rows, .. } = &normal else {
+        panic!("expected a table");
+    };
+    assert_eq!(rows.borrow().len(), 1);
+    let advanced = BuildContext {
+        advanced: true,
+        ..BuildContext::default()
+    };
+    let shown = build_table(&hidden_record, &advanced, false);
+    let Editor::Table { rows, .. } = &shown else {
+        panic!("expected a table");
+    };
+    assert_eq!(rows.borrow().len(), 2);
+
+    let cell_ctx = CellContext {
+        module_dir: PathBuf::from("/tmp"),
+        icon_dir: PathBuf::from("/tmp/icons"),
+        choices: Some(vec!["a".into(), "b".into()]),
+    };
+    let dropdown = build_cell(
+        "\"a\"",
+        Some(ColumnKind::Dropdown),
+        &BuildContext::default(),
+        &cell_ctx,
+    );
+    let Editor::Dropdown { combo, choices } = &dropdown else {
+        panic!("expected a dropdown cell");
+    };
+    assert_eq!(choices, &["\"a\"".to_string(), "\"b\"".to_string()]);
+    combo.set_selected(1);
+    assert_eq!(dropdown.to_nix(), "\"b\"");
+    assert!(!column_widens(None, "kind", Some(ColumnKind::Dropdown)));
+
+    let editable_record = Record {
+        value: "{ a = { enable = true; }; }".to_string(),
+        spec: OptionSpec {
+            widget: Some(WidgetKind::TableAttrset),
+            columns: Some(vec!["enable".into()]),
+            column_types: Some(vec!["bool".into()]),
+            key_editable: true,
+            ..OptionSpec::default()
+        },
+        ..Record::default()
+    };
+    let editable = build_table(&editable_record, &BuildContext::default(), false);
+    let editable_root = editable.root().downcast::<gtk::Box>().unwrap();
+    let row_box = editable_root
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Box>()
+        .unwrap();
+    let mut child = row_box.first_child();
+    let mut found_equals = false;
+    while let Some(widget) = child {
+        if let Ok(label) = widget.clone().downcast::<gtk::Label>() {
+            if label.label() == "=" {
+                found_equals = true;
+            }
+        }
+        child = widget.next_sibling();
+    }
+    assert!(found_equals, "keyEditable rows render key = value");
+
+    let mut action_record = table_record("{ row = { enable = false; }; }", &["enable"], &["bool"]);
+    action_record.spec.key_editable = false;
+    let editor = build_table(&action_record, &BuildContext::default(), false);
+    let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = changes.clone();
+    let update: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || counter.set(counter.get() + 1));
+    editor.connect_changed(&update);
+    let root = editor.root().downcast::<gtk::Box>().unwrap();
+    let add = root
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    add.emit_clicked();
+    add.emit_clicked();
+    let Editor::Table { rows, .. } = &editor else {
+        panic!("expected a table");
+    };
+    assert_eq!(rows.borrow().len(), 3);
+    assert_eq!(rows.borrow()[1].key_entry.text().as_str(), "row2");
+    assert_eq!(rows.borrow()[2].key_entry.text().as_str(), "row3");
+    assert!(editor.to_nix().contains("row2 = { enable = false; };"));
+    let before_remove = changes.get();
+    let grid = root.first_child().unwrap().downcast::<gtk::Grid>().unwrap();
+    grid_child(&grid, 2, 3)
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    assert_eq!(rows.borrow().len(), 2);
+    assert!(changes.get() > before_remove);
+    rows.borrow_mut()[0].key_entry.set_text("a b");
+    assert!(editor.to_nix().contains("\"a b\" = { enable = false; };"));
+    rows.borrow_mut()[0].key_entry.set_text("");
+    rows.borrow_mut()[0].orig_key = "original".to_string();
+    assert!(editor.to_nix().contains("original = { enable = false; };"));
+    rows.borrow_mut()[0].orig_key = String::new();
+    assert!(editor.to_nix().contains("row = { enable = false; };"));
+    assert!(changes.get() >= before_remove);
+
+    let comment_record = table_record(
+        "{ /* @table-item label = \"Crafted\"; visibleWhen.path = \"desktop.enable\"; visibleWhen.equals = [ \"a\" \"b\" ]; visibleWhen.notEquals = \"c\"; */ n = { enable = true; }; plain = { enable = false; }; }",
+        &["enable"],
+        &["bool"],
+    );
+    let commented = build_table(&comment_record, &BuildContext::default(), false);
+    let text = commented.to_nix();
+    assert!(text.contains("label = \"Crafted\";"), "{text}");
+    assert!(
+        text.contains("visibleWhen.path = \"desktop.enable\";"),
+        "{text}"
+    );
+    assert!(
+        text.contains("visibleWhen.equals = [ \"a\" \"b\" ];"),
+        "{text}"
+    );
+    assert!(text.contains("visibleWhen.notEquals = \"c\";"), "{text}");
+    assert!(text.contains("/* @table-item"));
+    let plain_count = text.matches("/* @table-item").count();
+    assert_eq!(
+        plain_count, 1,
+        "only the annotated row writes a comment: {text}"
     );
 }
 

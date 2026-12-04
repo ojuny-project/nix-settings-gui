@@ -89,11 +89,13 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: mounts.5.1
     fn quotes_single_quotes() {
         assert_eq!(shell_quote("a'b"), "'a'\\''b'");
     }
 
     #[test]
+    // INVENTORY: mounts.5.2
     fn drops_fstab_only_options() {
         let options = [
             "subvol=@data".to_string(),
@@ -113,6 +115,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.5.3
     fn script_keeps_the_original_until_validation_passes() {
         let text = script(
             "/home/den/Documents",
@@ -128,8 +131,44 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.5.4
     fn script_omits_mount_options_when_none_apply() {
         let text = script("/mnt/data", "/dev/sdb1", &["nofail".to_string()]);
         assert!(text.contains("mount \"$device\" \"$temp\""), "{text}");
+    }
+
+    #[test]
+    // INVENTORY: mounts.5.5
+    fn an_existing_target_old_aborts_before_any_copy() {
+        let root = std::env::temp_dir().join(format!("nsg-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let target = root.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), b"keep").unwrap();
+        std::fs::create_dir_all(root.join("target.old")).unwrap();
+        let script_path = root.join("migrate.sh");
+        let text = script(
+            target.to_str().unwrap(),
+            "/dev/disk/by-uuid/abc",
+            &["noatime".to_string()],
+        );
+        std::fs::write(&script_path, text).unwrap();
+        let output = std::process::Command::new("sh")
+            .arg(&script_path)
+            .output()
+            .expect("run migration script");
+        assert_eq!(output.status.code(), Some(1));
+        let printed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            printed.contains("already exists. Move it away before migrating."),
+            "{printed}"
+        );
+        assert!(target.join("keep.txt").exists());
+        assert!(root.join("target.old").is_dir());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

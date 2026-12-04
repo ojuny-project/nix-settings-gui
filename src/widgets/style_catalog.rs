@@ -82,6 +82,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: flake.15.7
+    // INVENTORY: style.2.8
     fn shipped_catalog_has_previews() {
         assert!(fonts().len() >= 40);
         assert!(icon_themes().len() >= 10);

@@ -20,6 +20,51 @@ fn is_overflow_field(name: &str) -> bool {
     )
 }
 
+fn settings_row_visible(hidden: bool, advanced: bool) -> bool {
+    !hidden || advanced
+}
+
+struct BarChildren {
+    left: Option<String>,
+    right: Option<String>,
+    center: Option<String>,
+    extras: Vec<Record>,
+}
+
+fn split_bar_children(children: Vec<Record>) -> BarChildren {
+    let mut left = None;
+    let mut right = None;
+    let mut center = None;
+    let mut extras = Vec::new();
+    for child in children {
+        match child.segments.last().map(String::as_str) {
+            Some("leftWidgets") => left = Some(child.value),
+            Some("rightWidgets") => right = Some(child.value),
+            Some("centerWidgets") => center = Some(child.value),
+            _ => extras.push(child),
+        }
+    }
+    BarChildren {
+        left,
+        right,
+        center,
+        extras,
+    }
+}
+
+fn split_dock_children(children: Vec<Record>) -> (Option<String>, Vec<Record>) {
+    let mut widgets = None;
+    let mut extras = Vec::new();
+    for child in children {
+        if child.segments.last().map(String::as_str) == Some("widgets") {
+            widgets = Some(child.value);
+        } else {
+            extras.push(child);
+        }
+    }
+    (widgets, extras)
+}
+
 fn overflow_prefix(name: &str) -> Option<&'static str> {
     name.strip_prefix("leftOverflow")
         .map(|_| "left")
@@ -69,18 +114,12 @@ pub(crate) fn build_bar(record: &Record, ctx: &BuildContext) -> Editor {
     root.append(&hint);
     let on_change: ChangeHook = Rc::new(RefCell::new(None));
 
-    let mut left_value = None;
-    let mut right_value = None;
-    let mut center_value = None;
-    let mut extras = Vec::new();
-    for child in scan_children(record, true) {
-        match child.segments.last().map(String::as_str) {
-            Some("leftWidgets") => left_value = Some(child.value.clone()),
-            Some("rightWidgets") => right_value = Some(child.value.clone()),
-            Some("centerWidgets") => center_value = Some(child.value.clone()),
-            _ => extras.push(child),
-        }
-    }
+    let BarChildren {
+        left: left_value,
+        right: right_value,
+        center: center_value,
+        extras,
+    } = split_bar_children(scan_children(record, true));
 
     let left_present = left_value.is_some();
     let right_present = right_value.is_some();
@@ -145,7 +184,7 @@ pub(crate) fn build_bar(record: &Record, ctx: &BuildContext) -> Editor {
         .collect();
     if rest
         .iter()
-        .any(|(record, _)| !(record.spec.hidden && !ctx.advanced))
+        .any(|(record, _)| settings_row_visible(record.spec.hidden, ctx.advanced))
     {
         let heading = gtk::Label::builder()
             .xalign(0.0)
@@ -224,15 +263,7 @@ pub(crate) fn build_dock(record: &Record, ctx: &BuildContext) -> Editor {
     root.append(&hint);
     let on_change: ChangeHook = Rc::new(RefCell::new(None));
 
-    let mut widgets_value = None;
-    let mut extras = Vec::new();
-    for child in scan_children(record, true) {
-        if child.segments.last().map(String::as_str) == Some("widgets") {
-            widgets_value = Some(child.value.clone());
-        } else {
-            extras.push(child);
-        }
-    }
+    let (widgets_value, extras) = split_dock_children(scan_children(record, true));
     let widgets_present = widgets_value.is_some();
     let presets = {
         let mut presets = ctx.presets.get(&record.file).cloned().unwrap_or_default();
@@ -273,7 +304,7 @@ pub(crate) fn build_dock(record: &Record, ctx: &BuildContext) -> Editor {
         .collect();
     if extras
         .iter()
-        .any(|(record, _)| !(record.spec.hidden && !ctx.advanced))
+        .any(|(record, _)| settings_row_visible(record.spec.hidden, ctx.advanced))
     {
         let settings = gtk::Label::builder()
             .xalign(0.0)
@@ -313,4 +344,75 @@ pub(crate) fn dock_nix(
         parts.push(format!("{} = {};", attr_key(&name), editor.to_nix()));
     }
     format!("{{ {} }}", parts.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn child(name: &str, value: &str) -> Record {
+        Record {
+            segments: vec![name.to_string()],
+            value: value.to_string(),
+            ..Record::default()
+        }
+    }
+
+    #[test]
+    // INVENTORY: ojuny.3.1
+    fn the_bar_editor_shows_left_center_and_right_sections_with_headings() {
+        let sections = split_bar_children(vec![
+            child("leftWidgets", "{ layout = { enabled = true; }; }"),
+            child("centerWidgets", "[ \"clock\" ]"),
+            child("rightWidgets", "{ tray = { enabled = true; }; }"),
+            child("position", "\"top\""),
+        ]);
+        assert!(sections.left.is_some());
+        assert!(sections.center.is_some());
+        assert!(sections.right.is_some());
+        assert_eq!(sections.extras.len(), 1);
+        assert_eq!(TileSection::BarLeft.heading(), "Left widgets");
+        assert_eq!(TileSection::BarCenter.heading(), "Center widgets");
+        assert_eq!(TileSection::BarRight.heading(), "Right widgets");
+    }
+
+    #[test]
+    // INVENTORY: ojuny.3.4
+    fn section_overflow_fields_render_under_their_section() {
+        for (name, section) in [
+            ("leftOverflowMode", "left"),
+            ("leftOverflowPosition", "left"),
+            ("centerOverflowMode", "center"),
+            ("centerOverflowPosition", "center"),
+            ("rightOverflowMode", "right"),
+            ("rightOverflowPosition", "right"),
+        ] {
+            assert!(is_overflow_field(name));
+            assert_eq!(overflow_prefix(name), Some(section));
+        }
+        assert!(!is_overflow_field("position"));
+        assert_eq!(overflow_prefix("position"), None);
+    }
+
+    #[test]
+    // INVENTORY: ojuny.3.7
+    fn hidden_settings_rows_follow_the_advanced_toggle() {
+        assert!(settings_row_visible(false, false));
+        assert!(settings_row_visible(false, true));
+        assert!(!settings_row_visible(true, false));
+        assert!(settings_row_visible(true, true));
+    }
+
+    #[test]
+    // INVENTORY: ojuny.4.1
+    fn the_dock_editor_edits_the_same_shape_in_its_own_control() {
+        let (widgets, extras) = split_dock_children(vec![
+            child("widgets", "{ dockLauncher = { enabled = true; }; }"),
+            child("position", "\"bottom\""),
+        ]);
+        assert!(widgets.is_some());
+        assert_eq!(extras.len(), 1);
+        assert_eq!(TileSection::Dock.heading(), "Widgets");
+        assert_eq!(TileSection::Dock.key(), "dock");
+    }
 }

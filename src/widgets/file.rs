@@ -656,12 +656,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: files.1.1
     fn default_dir_is_next_to_the_page_file() {
         let directory = file_dir(&spec(None, None), Path::new("/repo/modules/02-core"));
         assert_eq!(directory, PathBuf::from("/repo/modules/02-core/files"));
     }
 
     #[test]
+    // INVENTORY: files.1.2
     fn explicit_relative_dir_is_next_to_the_page_file() {
         let directory = file_dir(
             &spec(Some("../assets/files"), None),
@@ -677,6 +679,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: files.1.3
     fn default_extensions_cover_images_and_text() {
         let extensions = file_extensions(&spec(None, None));
         assert!(extensions.iter().any(|extension| extension == "png"));
@@ -684,12 +687,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: files.1.4
     fn explicit_extensions_are_normalized() {
         let extensions = file_extensions(&spec(None, Some(&[".PNG", " md ", ""])));
         assert_eq!(extensions, vec!["png".to_string(), "md".to_string()]);
     }
 
     #[test]
+    // INVENTORY: files.1.5
     fn extension_matching_ignores_case() {
         let extensions = vec!["png".to_string(), "md".to_string()];
         assert!(has_extension(Path::new("/repo/files/a.PNG"), &extensions));
@@ -701,6 +706,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: files.1.6
     fn null_value_starts_empty() {
         let entry = initial_entry("null", Path::new("/repo/modules/02-core"));
         assert!(entry.is_none());
@@ -722,6 +728,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: files.1.8
+    // INVENTORY: files.1.9
     fn file_entries_serialize_as_relative_paths() {
         let entry = file_entry(
             Path::new("/repo/modules/02-core"),
@@ -751,10 +759,28 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: files.1.7
     fn text_excerpt_truncates_long_files() {
         let bytes = vec![b'a'; TEXT_PREVIEW_BYTES + 10];
         assert_eq!(text_excerpt(&bytes).len(), TEXT_PREVIEW_BYTES);
         assert_eq!(text_excerpt(b"  hello\n"), "hello");
+    }
+
+    #[test]
+    // INVENTORY: files.1.10
+    fn files_sort_case_insensitively_by_name() {
+        let root = std::env::temp_dir().join(format!("nsg-files-sort-{}", std::process::id()));
+        let dir = root.join("files");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Zeta.txt"), b"z").unwrap();
+        std::fs::write(dir.join("alpha.txt"), b"a").unwrap();
+        std::fs::write(dir.join("skip.md"), b"m").unwrap();
+        let extensions = vec!["txt".to_string()];
+        let files = list_files(&dir, &root, &extensions);
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["alpha.txt", "Zeta.txt"]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

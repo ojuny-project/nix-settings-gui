@@ -190,6 +190,12 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: value.1.1
+    // INVENTORY: value.1.2
+    // INVENTORY: value.1.3
+    // INVENTORY: value.1.4
+    // INVENTORY: value.1.5
+    // INVENTORY: value.1.6
     fn classifies_literals() {
         assert_eq!(classify("true"), ValueKind::Bool);
         assert_eq!(classify("false"), ValueKind::Bool);
@@ -205,6 +211,9 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: value.2.1
+    // INVENTORY: value.2.3
+    // INVENTORY: value.2.4
     fn list_round_trip() {
         let items = list_items("[ pkgs.wget \"x\" 1 ]").unwrap();
         assert_eq!(items, vec!["pkgs.wget", "\"x\"", "1"]);
@@ -213,6 +222,12 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: value.3.1
+    // INVENTORY: value.3.2
+    // INVENTORY: value.3.3
+    // INVENTORY: value.3.5
+    // INVENTORY: value.4.1
+    // INVENTORY: value.4.2
     fn parses_nixd_type() {
         assert_eq!(
             extract_type("### foo\n\n_Type:_\nboolean\n"),
@@ -228,6 +243,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: value.4.3
     fn parses_nixd_2x_hover() {
         let hover = "listOf (list of package)\n\nThe set of packages that appear in /run/current-system/sw.";
         assert_eq!(
@@ -243,5 +259,94 @@ mod tests {
             kind_from_type_string(&extract_type(string_hover).unwrap()),
             ValueKind::String
         );
+    }
+
+    // INVENTORY: value.1.7
+    #[test]
+    fn t_value_1_7_any_other_identifier_classifies_as_other() {
+        assert_eq!(classify("pkgs"), ValueKind::Other);
+        assert_eq!(classify("some.path"), ValueKind::Other);
+    }
+
+    // INVENTORY: value.1.8
+    #[test]
+    fn t_value_1_8_is_concrete_is_false_for_other_function() {
+        for kind in [ValueKind::Other, ValueKind::Function, ValueKind::Null] {
+            assert!(!kind.is_concrete(), "{kind:?}");
+        }
+        for kind in [
+            ValueKind::Bool,
+            ValueKind::Int,
+            ValueKind::String,
+            ValueKind::List,
+        ] {
+            assert!(kind.is_concrete(), "{kind:?}");
+        }
+    }
+
+    // INVENTORY: value.2.2
+    #[test]
+    fn t_value_2_2_a_non_list_value_returns_none() {
+        assert_eq!(list_items("42"), None);
+        assert_eq!(list_items("\"x\""), None);
+    }
+
+    // INVENTORY: value.2.5
+    #[test]
+    fn t_value_2_5_nested_lists_keep_their_source_text_as() {
+        let items = list_items("[ [ 1 2 ] 3 ]").unwrap();
+        assert_eq!(items, vec!["[ 1 2 ]", "3"]);
+    }
+
+    // INVENTORY: value.3.4
+    #[test]
+    fn t_value_3_4_attribute_set_or_submodule_maps_to_attrset() {
+        assert_eq!(kind_from_type_string("attribute set"), ValueKind::AttrSet);
+        assert_eq!(kind_from_type_string("submodule"), ValueKind::AttrSet);
+    }
+
+    // INVENTORY: value.3.6
+    #[test]
+    fn t_value_3_6_null_maps_to_null() {
+        assert_eq!(kind_from_type_string("null"), ValueKind::Null);
+    }
+
+    // INVENTORY: value.3.7
+    #[test]
+    fn t_value_3_7_an_unrecognised_type_maps_to_other() {
+        assert_eq!(kind_from_type_string("florb"), ValueKind::Other);
+    }
+
+    // INVENTORY: value.3.8
+    #[test]
+    fn t_value_3_8_matching_is_case_insensitive_after_trimming() {
+        assert_eq!(kind_from_type_string("  BOOLEAN  "), ValueKind::Bool);
+        assert_eq!(kind_from_type_string(" LIST of String "), ValueKind::List);
+    }
+
+    // INVENTORY: value.4.4
+    #[test]
+    fn t_value_4_4_a_hover_that_starts_with_a_heading() {
+        assert_eq!(extract_type("### foo\n\n_Type:_\n"), None);
+    }
+
+    // INVENTORY: value.4.5
+    #[test]
+    fn t_value_4_5_backticks_asterisks_underscores_and_trailing_colons_are() {
+        assert_eq!(
+            extract_type("**Type:** `Boolean`"),
+            Some("Boolean".to_string())
+        );
+        assert_eq!(
+            extract_type("_Type:_\n**bool**\n"),
+            Some("bool".to_string())
+        );
+    }
+
+    // INVENTORY: value.4.6
+    #[test]
+    fn t_value_4_6_an_empty_hover_returns_none() {
+        assert_eq!(extract_type(""), None);
+        assert_eq!(extract_type("   \n"), None);
     }
 }

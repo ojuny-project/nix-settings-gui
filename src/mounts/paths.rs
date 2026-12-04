@@ -136,6 +136,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.3.5
     fn rejects_protected_paths_on_boundaries() {
         assert!(is_protected("/"));
         assert!(is_protected("/nix"));
@@ -153,12 +154,14 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.3.6
     fn a_protected_prefix_without_a_separator_is_allowed() {
         assert!(!is_protected("/etcetera"));
         assert!(!is_protected("/variety"));
     }
 
     #[test]
+    // INVENTORY: mounts.3.7
     fn resolves_a_symlink_into_a_protected_path() {
         let base = std::env::temp_dir().join(format!("nsg-mounts-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&base);
@@ -172,6 +175,29 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.3.1
+    // INVENTORY: mounts.3.2
+    fn empty_and_relative_mountpoints_are_rejected() {
+        assert!(check_target("").is_err());
+        assert!(check_target("relative/path").is_err());
+        assert!(check_target("mnt/data").is_err());
+    }
+
+    #[test]
+    // INVENTORY: mounts.3.8
+    fn a_target_that_is_not_a_directory_is_rejected() {
+        let base = std::env::temp_dir().join(format!("nsg-target-file-{}", std::process::id()));
+        let _ = std::fs::remove_file(&base);
+        std::fs::write(&base, b"x").expect("write");
+        let path = base.to_string_lossy().to_string();
+        let error = check_target(&path).unwrap_err();
+        assert!(error.contains("is not a directory"), "{error}");
+        let _ = std::fs::remove_file(&base);
+    }
+
+    #[test]
+    // INVENTORY: mounts.3.9
+    // INVENTORY: mounts.1.7
     fn target_rules_follow_ownership() {
         let base = std::env::temp_dir().join(format!("nsg-target-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

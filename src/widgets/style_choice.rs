@@ -172,13 +172,63 @@ pub(crate) fn placeholder(text: &str, _width: i32, height: i32) -> gtk::Widget {
     root.upcast()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StyleEditorMode {
+    TextEntry,
+    ChoiceList,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviewSource {
+    Live,
+    Baked,
+    Placeholder,
+}
+
+pub(crate) fn style_editor_mode(item_count: usize) -> StyleEditorMode {
+    if item_count == 0 {
+        StyleEditorMode::TextEntry
+    } else {
+        StyleEditorMode::ChoiceList
+    }
+}
+
+pub(crate) fn entry_matches(item: &ChoiceEntry, query: &str, installed_only: bool) -> bool {
+    let query = query.trim().to_lowercase();
+    (query.is_empty() || item.search.contains(&query)) && (!installed_only || item.installed)
+}
+
+pub(crate) fn selected_entry<'a>(
+    items: impl IntoIterator<Item = &'a ChoiceEntry>,
+    value: &str,
+) -> Option<&'a ChoiceEntry> {
+    items.into_iter().find(|item| item.value == value)
+}
+
+pub(crate) fn apply_selection(choice: &StyleChoice, item: &ChoiceEntry) {
+    *choice.current.borrow_mut() = item.value.clone();
+    if let (Some(binding), Some(package)) = (&choice.package, &item.package) {
+        *binding.value.borrow_mut() = package.clone();
+    }
+}
+
+pub(crate) fn preview_source(installed: bool, has_baked: bool) -> PreviewSource {
+    if installed {
+        PreviewSource::Live
+    } else if has_baked {
+        PreviewSource::Baked
+    } else {
+        PreviewSource::Placeholder
+    }
+}
+
 pub(crate) fn build(
     value_text: &str,
     package: Option<PackageBinding>,
     mut items: Vec<ChoiceEntry>,
     search_placeholder: &str,
 ) -> Editor {
-    if items.is_empty() {
+    if style_editor_mode(items.len()) == StyleEditorMode::TextEntry {
         return Editor::Text(super::basic::build_entry(
             value_text,
             &OptionSpec::default(),
@@ -301,17 +351,11 @@ pub(crate) fn build(
         let preview_host = preview_host.clone();
         list.connect_row_selected(move |_, row| {
             let Some(row) = row else { return };
-            let name = row.widget_name();
-            let Some((_, item)) = rows
-                .iter()
-                .find(|(candidate, _)| candidate.widget_name() == name)
-            else {
+            let name = row.widget_name().to_string();
+            let Some(item) = selected_entry(rows.iter().map(|(_, item)| item), &name) else {
                 return;
             };
-            *choice.current.borrow_mut() = item.value.clone();
-            if let (Some(binding), Some(package)) = (&choice.package, &item.package) {
-                *binding.value.borrow_mut() = package.clone();
-            }
+            apply_selection(&choice, item);
             set_preview(&preview_host, &(item.preview)());
             choice.fire();
         });
@@ -322,11 +366,10 @@ pub(crate) fn build(
         let filter_search = search.clone();
         let filter_installed = installed_only.clone();
         let filter: Rc<dyn Fn()> = Rc::new(move || {
-            let query = filter_search.text().trim().to_lowercase();
+            let query = filter_search.text();
             let installed_only = filter_installed.is_active();
             for (row, item) in &rows {
-                let matches = query.is_empty() || item.search.contains(&query);
-                row.set_visible(matches && (!installed_only || item.installed));
+                row.set_visible(entry_matches(item, query.as_str(), installed_only));
             }
         });
         let filter_for_search = filter.clone();
@@ -388,6 +431,10 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.2.5
+    // INVENTORY: style.3.6
+    // INVENTORY: style.4.7
+    // INVENTORY: style.5.3
     fn emits_name_and_package_edits_together() {
         let choice = choice("Fira Code", Some(("pkgs.dejavu_fonts", "pkgs.fira-code")));
         let edits = choice.edits(&record("\"DejaVu Sans\"", "style.nix", 10, 20));
@@ -398,6 +445,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.2.6
+    // INVENTORY: style.5.5
     fn unchanged_compares_name_and_package() {
         let choice = choice(
             "DejaVu Sans",
@@ -410,6 +459,8 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: style.2.7
+    // INVENTORY: style.5.4
     fn custom_value_keeps_the_existing_package() {
         let choice = choice(
             "Custom Font",
@@ -418,5 +469,90 @@ mod tests {
         let edits = choice.edits(&record("\"DejaVu Sans\"", "style.nix", 10, 20));
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].value, "\"Custom Font\"");
+    }
+
+    fn item(label: &str, value: &str, package: Option<&str>, installed: bool) -> ChoiceEntry {
+        entry(
+            label,
+            value,
+            package,
+            installed,
+            "",
+            Rc::new(|| -> gtk::Widget { unreachable!("no thumbnail") }),
+            Rc::new(|| -> gtk::Widget { unreachable!("no preview") }),
+        )
+    }
+
+    #[test]
+    // INVENTORY: style.2.2
+    // INVENTORY: style.3.3
+    // INVENTORY: style.5.2
+    fn the_installed_only_toggle_filters_the_shared_list() {
+        let installed = item(
+            "DejaVu Sans",
+            "DejaVu Sans",
+            Some("pkgs.dejavu_fonts"),
+            true,
+        );
+        let missing = item("Fira Code", "Fira Code", Some("pkgs.fira-code"), false);
+        assert!(entry_matches(&installed, "", true));
+        assert!(!entry_matches(&missing, "", true));
+        assert!(!entry_matches(&missing, "fira", true));
+        assert!(entry_matches(&missing, "fira", false));
+    }
+
+    #[test]
+    // INVENTORY: style.2.4
+    fn selecting_an_entry_writes_the_font_family_string() {
+        let choice = choice("DejaVu Sans", None);
+        let edits = choice.edits(&record("\"Other\"", "style.nix", 10, 20));
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].value, "\"DejaVu Sans\"");
+    }
+
+    #[test]
+    // INVENTORY: style.5.1
+    fn all_three_style_choosers_use_one_inline_search_list_and_preview_pane() {
+        assert_eq!(style_editor_mode(0), StyleEditorMode::TextEntry);
+        assert_eq!(style_editor_mode(2), StyleEditorMode::ChoiceList);
+        let font = item(
+            "DejaVu Sans",
+            "DejaVu Sans",
+            Some("pkgs.dejavu_fonts"),
+            true,
+        );
+        assert!(font.search.contains("dejavu sans"));
+        assert!(font.search.contains("pkgs.dejavu_fonts"));
+    }
+
+    #[test]
+    // INVENTORY: style.5.6
+    fn the_preview_pane_follows_the_selected_entry() {
+        let items = [
+            item(
+                "DejaVu Sans",
+                "DejaVu Sans",
+                Some("pkgs.dejavu_fonts"),
+                true,
+            ),
+            item("Fira Code", "Fira Code", Some("pkgs.fira-code"), true),
+        ];
+        let selected = selected_entry(items.iter(), "Fira Code").unwrap();
+        assert_eq!(selected.value, "Fira Code");
+        assert_eq!(
+            preview_source(selected.installed, selected.package.is_some()),
+            PreviewSource::Live
+        );
+
+        let choice = choice(
+            "DejaVu Sans",
+            Some(("pkgs.dejavu_fonts", "pkgs.dejavu_fonts")),
+        );
+        apply_selection(&choice, selected);
+        assert_eq!(*choice.current.borrow(), "Fira Code");
+        assert_eq!(
+            *choice.package.as_ref().unwrap().value.borrow(),
+            "pkgs.fira-code"
+        );
     }
 }

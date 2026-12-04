@@ -5,7 +5,7 @@ use super::names::widget_display_name;
 use super::nix::truthy;
 use super::tile::{attach_tile_dnd, make_field_for_preset, make_widget_tile, WidgetTile};
 use super::tile_nix::{parse_string_list, valid_widget_id};
-use crate::dsl::{PresetFieldSpec, WidgetPresetSpec};
+use crate::dsl::{Lit, PresetFieldSpec, WidgetPresetSpec};
 use crate::scan;
 use crate::widgets::menu_icon::pick_icon_name;
 use gtk::prelude::*;
@@ -97,6 +97,35 @@ impl BarSections {
 pub(crate) type SharedBarSections = Rc<RefCell<Option<BarSections>>>;
 pub(crate) type DragOrigin = Rc<RefCell<Option<(TileSection, usize)>>>;
 
+fn preset_default_entries(defaults: &[(String, Lit)]) -> Vec<(&str, &Lit)> {
+    defaults
+        .iter()
+        .filter(|(name, _)| name.as_str() != "enabled")
+        .map(|(name, lit)| (name.as_str(), lit))
+        .collect()
+}
+
+fn preset_offered(
+    preset: &WidgetPresetSpec,
+    section: TileSection,
+    taken: &[String],
+    term: &str,
+) -> bool {
+    let term = term.trim().to_lowercase();
+    preset
+        .sections
+        .iter()
+        .any(|value| value == section.picker_filter())
+        && !taken.iter().any(|id| id == &preset.id)
+        && (term.is_empty()
+            || preset.label.to_lowercase().contains(&term)
+            || preset.id.to_lowercase().contains(&term))
+}
+
+fn custom_tile_accepts(id: &str, taken: &[String]) -> bool {
+    valid_widget_id(id) && !taken.iter().any(|present| present == id)
+}
+
 fn preset_fields(
     preset: Option<&WidgetPresetSpec>,
     specs: &[PresetFieldSpec],
@@ -106,12 +135,10 @@ fn preset_fields(
         return Rc::new(RefCell::new(Vec::new()));
     };
     Rc::new(RefCell::new(
-        preset
-            .defaults
-            .iter()
-            .filter(|(name, _)| name.as_str() != "enabled")
+        preset_default_entries(&preset.defaults)
+            .into_iter()
             .map(|(name, lit)| {
-                let spec = specs.iter().find(|spec| spec.name == *name);
+                let spec = specs.iter().find(|spec| spec.name.as_str() == name);
                 let mut field = make_field_for_preset(name, &lit.to_nix(), spec, ctx);
                 field.orig_present = true;
                 field
@@ -215,12 +242,10 @@ pub(crate) fn add_tile_from_preset(
         Rc::new(RefCell::new(Vec::new()))
     } else {
         Rc::new(RefCell::new(
-            preset
-                .defaults
-                .iter()
-                .filter(|(name, _)| name.as_str() != "enabled")
+            preset_default_entries(&preset.defaults)
+                .into_iter()
                 .map(|(name, lit)| {
-                    let spec = specs.iter().find(|spec| spec.name == *name);
+                    let spec = specs.iter().find(|spec| spec.name.as_str() == name);
                     let mut field = make_field_for_preset(name, &lit.to_nix(), spec, ctx);
                     field.orig_present = true;
                     field
@@ -263,21 +288,10 @@ pub(crate) fn populate_widget_picker(
 ) {
     clear_rows(picker_list);
     let taken: Vec<String> = tiles.borrow().iter().map(|tile| tile.id.clone()).collect();
-    let term = term.trim().to_lowercase();
+    let term = term.trim();
     for (preset, _) in presets
         .iter()
-        .filter(|(preset, _)| {
-            preset
-                .sections
-                .iter()
-                .any(|value| value == section.picker_filter())
-        })
-        .filter(|(preset, _)| !taken.iter().any(|id| id == &preset.id))
-        .filter(|(preset, _)| {
-            term.is_empty()
-                || preset.label.to_lowercase().contains(&term)
-                || preset.id.to_lowercase().contains(&term)
-        })
+        .filter(|(preset, _)| preset_offered(preset, section, &taken, term))
     {
         let row = gtk::ListBoxRow::new();
         row.set_widget_name(&preset.id);
@@ -564,7 +578,9 @@ impl WidgetTileList {
             let (target, ctx) = (list.clone(), ctx.clone());
             move |_| {
                 let id = custom_entry.text().trim().to_string();
-                if !valid_widget_id(&id) || tiles.borrow().iter().any(|tile| tile.id == id) {
+                let taken: Vec<String> =
+                    tiles.borrow().iter().map(|tile| tile.id.clone()).collect();
+                if !custom_tile_accepts(&id, &taken) {
                     return;
                 }
                 let tile = make_widget_tile(
@@ -625,5 +641,52 @@ mod tests {
             assert_eq!(TileSection::from_key(section.key()), Some(section));
         }
         assert_eq!(TileSection::from_key("nope"), None);
+    }
+
+    fn preset(id: &str, sections: &[&str], defaults: Vec<(String, Lit)>) -> WidgetPresetSpec {
+        WidgetPresetSpec {
+            id: id.to_string(),
+            label: id.to_string(),
+            description: None,
+            icon: None,
+            sections: sections.iter().map(|value| value.to_string()).collect(),
+            has_settings: !defaults.is_empty(),
+            defaults,
+        }
+    }
+
+    #[test]
+    // INVENTORY: ojuny.3.5
+    fn an_added_widget_uses_widget_preset_defaults_when_available() {
+        let defaults = vec![
+            ("clockFormat".to_string(), Lit::Str("%H:%M".to_string())),
+            ("enabled".to_string(), Lit::Bool(true)),
+            ("showIcon".to_string(), Lit::Bool(false)),
+        ];
+        let offered = preset_default_entries(&defaults);
+        assert_eq!(offered.len(), 2);
+        assert!(offered.iter().any(|(name, _)| *name == "clockFormat"));
+        assert!(offered.iter().any(|(name, _)| *name == "showIcon"));
+        assert!(!offered.iter().any(|(name, _)| *name == "enabled"));
+    }
+
+    #[test]
+    // INVENTORY: ojuny.4.5
+    fn an_added_dock_widget_comes_from_a_preset_or_a_generic_entry() {
+        let dock = preset("dockLauncher", &["dock"], vec![]);
+        let bar = preset("layout", &["left"], vec![]);
+        assert!(preset_offered(&dock, TileSection::Dock, &[], ""));
+        assert!(!preset_offered(&dock, TileSection::BarLeft, &[], ""));
+        assert!(!preset_offered(
+            &dock,
+            TileSection::Dock,
+            &["dockLauncher".to_string()],
+            ""
+        ));
+        assert!(preset_offered(&bar, TileSection::BarLeft, &[], "lay"));
+
+        assert!(custom_tile_accepts("myWidget", &[]));
+        assert!(!custom_tile_accepts("my-widget", &[]));
+        assert!(!custom_tile_accepts("myWidget", &["myWidget".to_string()]));
     }
 }

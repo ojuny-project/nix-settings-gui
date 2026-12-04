@@ -364,6 +364,8 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: structure.1.5
+    // INVENTORY: structure.3.5
     fn scan_children_filters_hidden_unless_advanced() {
         let text = r#"{
   /* @option widget = "submodule"; label = "Nested"; */
@@ -388,5 +390,347 @@ mod tests {
 
         let all = scan_children(&record, true);
         assert_eq!(all.len(), 2);
+    }
+
+    fn gtk_ready() -> bool {
+        gtk::is_initialized() || gtk::init().is_ok()
+    }
+
+    fn scanned(text: &str, path: &str) -> Record {
+        crate::scan::scan_value(text)
+            .into_iter()
+            .find(|record| record.path() == path)
+            .expect("the fixture contains the record")
+    }
+
+    fn row_box(widget: &gtk::Widget) -> gtk::Box {
+        widget
+            .clone()
+            .downcast::<gtk::Box>()
+            .expect("the row is a box")
+    }
+
+    fn details_labels(widget: &gtk::Widget) -> (gtk::Label, gtk::Label) {
+        let row = row_box(widget);
+        let details = row
+            .last_child()
+            .expect("the row has a details widget")
+            .downcast::<gtk::Box>()
+            .expect("the details root is a box");
+        let revealer = details
+            .last_child()
+            .expect("the details root has a revealer")
+            .downcast::<gtk::Revealer>()
+            .expect("the details root holds a revealer");
+        let content = revealer
+            .child()
+            .expect("the revealer holds the detail labels")
+            .downcast::<gtk::Box>()
+            .expect("the detail labels sit in a box");
+        let description = content
+            .first_child()
+            .expect("the details box has a description")
+            .downcast::<gtk::Label>()
+            .expect("the description is a label");
+        let origin = content
+            .last_child()
+            .expect("the details box has an origin")
+            .downcast::<gtk::Label>()
+            .expect("the origin is a label");
+        (description, origin)
+    }
+
+    fn flow_cells(flow: &gtk::FlowBox) -> Vec<gtk::Box> {
+        let mut cells = Vec::new();
+        let mut child = flow.first_child();
+        while let Some(widget) = child {
+            let flow_child = widget
+                .downcast::<gtk::FlowBoxChild>()
+                .expect("the flow box wraps each child");
+            cells.push(
+                flow_child
+                    .child()
+                    .expect("the flow box child holds a cell")
+                    .downcast::<gtk::Box>()
+                    .expect("the cell is a box"),
+            );
+            child = flow_child.next_sibling();
+        }
+        cells
+    }
+
+    // INVENTORY: structure.1.1
+    // INVENTORY: structure.1.4
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_1_1_each_submodule_level_shows_its_own_heading() {
+        if !gtk_ready() {
+            return;
+        }
+        let text = r#"{
+  /* @option widget = "submodule"; label = "Audio"; */
+  audio = {
+    /* @option label = "Enable"; */
+    enable = true;
+    /* @option widget = "submodule"; label = "Nested"; */
+    nested = { /* @option label = "Value"; */ value = 1; };
+  };
+}"#;
+        let record = scanned(text, "audio");
+        let editor = build_submodule(&record, None, &BuildContext::default());
+        let Editor::Submodule { root, children } = &editor else {
+            panic!("expected a submodule");
+        };
+        assert_eq!(children.len(), 2);
+        let mut headings = Vec::new();
+        let mut row = root.first_child();
+        while let Some(widget) = row {
+            headings.push(
+                row_box(&widget)
+                    .first_child()
+                    .expect("the child row has a heading")
+                    .downcast::<gtk::Label>()
+                    .expect("the heading is a label")
+                    .label()
+                    .to_string(),
+            );
+            row = widget.next_sibling();
+        }
+        assert_eq!(headings, vec!["Enable".to_string(), "Nested".to_string()]);
+        let Editor::Submodule {
+            root: nested_root, ..
+        } = &children[1].1
+        else {
+            panic!("the nested attribute set renders as another submodule");
+        };
+        let nested_heading = row_box(&nested_root.first_child().unwrap())
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert_eq!(nested_heading.label(), "Value");
+    }
+
+    // INVENTORY: structure.1.2
+    // INVENTORY: structure.3.3
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_1_2_each_level_shows_its_own_imported_from() {
+        if !gtk_ready() {
+            return;
+        }
+        let switch = Editor::Switch(gtk::Switch::new());
+        for origin in ["modules.nixos.audio", "modules.homeManager.desktop"] {
+            let record = Record {
+                segments: vec!["nested".to_string()],
+                origin: origin.to_string(),
+                ..Record::default()
+            };
+            let row = build_child_row(&record, &switch, 1, false);
+            let (_, origin_label) = details_labels(&row);
+            assert_eq!(origin_label.text(), format!("imported from {origin}"));
+            assert!(origin_label.is_visible());
+        }
+    }
+
+    // INVENTORY: structure.1.3
+    // INVENTORY: structure.3.4
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_1_3_indentation_grows_12px_per_level_and_stops() {
+        if !gtk_ready() {
+            return;
+        }
+        let editor = Editor::Switch(gtk::Switch::new());
+        for (depth, expected) in [(0, 0), (1, 12), (4, 48), (9, 48)] {
+            let record = Record::default();
+            let row = build_child_row(&record, &editor, depth, false);
+            assert_eq!(row_box(&row).margin_start(), expected);
+        }
+    }
+
+    // INVENTORY: structure.1.6
+    // INVENTORY: structure.1.7
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_1_6_a_details_row_appears_only_when_a() {
+        if !gtk_ready() {
+            return;
+        }
+        let empty = crate::widgets::InfoDetails::new(None, "", false);
+        assert!(!empty.root.is_visible());
+        let origin = crate::widgets::InfoDetails::new(None, "modules.nixos.audio", false);
+        assert!(origin.root.is_visible());
+        assert!(!origin.revealer.is_visible());
+        let description = crate::widgets::InfoDetails::new(Some("Use it"), "", false);
+        assert!(description.root.is_visible());
+        assert!(!description.revealer.is_visible());
+    }
+
+    // INVENTORY: structure.2.1
+    // INVENTORY: structure.2.2
+    // INVENTORY: structure.2.4
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_2_1_children_are_laid_out_in_a_homogeneous() {
+        if !gtk_ready() {
+            return;
+        }
+        let flow = flow_box(4);
+        assert!(flow.is_homogeneous());
+        assert_eq!(flow.selection_mode(), gtk::SelectionMode::None);
+        assert_eq!(flow.max_children_per_line(), 4);
+        assert_eq!(flow.column_spacing(), 12);
+        assert_eq!(flow.row_spacing(), 6);
+        assert_eq!(flow_box(0).max_children_per_line(), 1);
+
+        let text = r#"{
+  /* @option widget = "horizontal-submodule"; maxColumns = 2; */
+  row = { a = 1; b = 2; };
+}"#;
+        let record = scanned(text, "row");
+        assert_eq!(record.spec.max_columns, Some(2));
+        let editor = build_horizontal_submodule(&record, None, &BuildContext::default());
+        let Editor::HorizontalSubmodule { root, .. } = &editor else {
+            panic!("expected a horizontal submodule");
+        };
+        let flow = root
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::FlowBox>()
+            .unwrap();
+        assert_eq!(flow.max_children_per_line(), 2);
+        for cell in flow_cells(&flow) {
+            assert!(cell.hexpands(), "every cell shares the row width");
+        }
+
+        let default_text = r#"{
+  /* @option widget = "horizontal-submodule"; */
+  row = { a = 1; };
+}"#;
+        let default_record = scanned(default_text, "row");
+        let default_editor =
+            build_horizontal_submodule(&default_record, None, &BuildContext::default());
+        let Editor::HorizontalSubmodule { root, .. } = &default_editor else {
+            panic!("expected a horizontal submodule");
+        };
+        let default_flow = root
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::FlowBox>()
+            .unwrap();
+        assert_eq!(default_flow.max_children_per_line(), 4);
+    }
+
+    // INVENTORY: structure.2.3
+    // INVENTORY: structure.2.5
+    // INVENTORY: structure.2.6
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_2_3_children_keep_declaration_order_and_are_not() {
+        if !gtk_ready() {
+            return;
+        }
+        let text = r#"{
+  /* @option widget = "horizontal-submodule"; maxColumns = 3; */
+  row = {
+    /* @option label = "Zed"; */
+    z = 1;
+    a = 2;
+    /* @option description = "Second field"; */
+    b = 3;
+  };
+}"#;
+        let record = scanned(text, "row");
+        let editor = build_horizontal_submodule(&record, None, &BuildContext::default());
+        let Editor::HorizontalSubmodule { root, children } = &editor else {
+            panic!("expected a horizontal submodule");
+        };
+        let names: Vec<&str> = children
+            .iter()
+            .map(|(child, _)| child.segments.last().map(String::as_str).unwrap())
+            .collect();
+        assert_eq!(names, vec!["z", "a", "b"]);
+        let flow = root
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::FlowBox>()
+            .unwrap();
+        let headings: Vec<gtk::Label> = flow_cells(&flow)
+            .iter()
+            .map(|cell| {
+                cell.first_child()
+                    .unwrap()
+                    .downcast::<gtk::Label>()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(headings[0].label(), "Zed");
+        assert_eq!(headings[1].label(), "a");
+        assert_eq!(headings[2].label(), "b");
+        assert_eq!(headings[0].tooltip_text(), None);
+        assert_eq!(headings[1].tooltip_text(), None);
+        assert_eq!(headings[2].tooltip_text().as_deref(), Some("Second field"));
+    }
+
+    // INVENTORY: structure.3.1
+    // INVENTORY: structure.3.2
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn t_structure_3_1_the_heading_falls_back_from_option_label() {
+        if !gtk_ready() {
+            return;
+        }
+        let switch = Editor::Switch(gtk::Switch::new());
+        let custom = Record {
+            segments: vec!["some_field".to_string()],
+            spec: crate::dsl::OptionSpec {
+                label: Some("Readable".to_string()),
+                description: Some("Explains the field".to_string()),
+                ..crate::dsl::OptionSpec::default()
+            },
+            ..Record::default()
+        };
+        let row = build_child_row(&custom, &switch, 1, false);
+        let heading = row_box(&row)
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert_eq!(heading.label(), "Readable");
+        assert_eq!(
+            heading.tooltip_text().as_deref(),
+            Some("Explains the field")
+        );
+
+        let fallback = Record {
+            segments: vec!["some_field".to_string()],
+            ..Record::default()
+        };
+        let row = build_child_row(&fallback, &switch, 1, false);
+        let heading = row_box(&row)
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert_eq!(heading.label(), "Some Field");
+        assert_eq!(heading.tooltip_text(), None);
+    }
+
+    // INVENTORY: structure.3.6
+    #[test]
+    fn t_structure_3_6_a_fragment_record_s_spans_are_shifted() {
+        let mut record = Record {
+            byte_start: 10,
+            byte_end: 20,
+            comment_span: Some((1, 2)),
+            file: "fragment.nix".to_string(),
+            ..Record::default()
+        };
+        offset_record(&mut record, 100, "modules/audio.nix");
+        assert_eq!(record.byte_start, 110);
+        assert_eq!(record.byte_end, 120);
+        assert_eq!(record.comment_span, Some((101, 102)));
+        assert_eq!(record.file, "modules/audio.nix");
     }
 }

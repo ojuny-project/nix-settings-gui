@@ -8,10 +8,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      # INVENTORY: flake.12.2
       - name: Check links
         uses: lycheeverse/lychee-action@v2
         with:
           args: --offline --no-progress README.md docs
+      # INVENTORY: flake.12.3
       - name: Fail on placeholder strings
         run: |
           paths="README.md"
@@ -42,6 +44,7 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
+      # INVENTORY: flake.12.4
       - name: Regenerate options reference
         run: ./scripts/gen-options.sh
 

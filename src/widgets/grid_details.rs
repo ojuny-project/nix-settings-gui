@@ -215,6 +215,10 @@ pub(crate) fn grid_reset_tile(state: &Rc<GridLayoutState>, index: usize) {
     state.notify();
 }
 
+fn resized_width(width: i64, dw: i64, columns: i64, column: i64) -> i64 {
+    (width + dw).clamp(1, (columns - column).max(1))
+}
+
 pub(crate) fn grid_resize_step(state: &Rc<GridLayoutState>, dw: i64, dh: i64) {
     let Some(index) = *state.selected.borrow() else {
         return;
@@ -227,7 +231,7 @@ pub(crate) fn grid_resize_step(state: &Rc<GridLayoutState>, dw: i64, dh: i64) {
     {
         let mut tiles = state.tiles.borrow_mut();
         if let Some(tile) = tiles.get_mut(index) {
-            tile.cell.w = (tile.cell.w + dw).clamp(1, (columns - tile.cell.col).max(1));
+            tile.cell.w = resized_width(tile.cell.w, dw, columns, tile.cell.col);
             tile.cell.h = (tile.cell.h + dh).max(1);
         }
     }
@@ -736,4 +740,20 @@ pub(crate) fn grid_refresh_details(state: &Rc<GridLayoutState>) {
     drop(tiles);
     grid_update_size_caption(state);
     grid_update_strips(state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resized_width;
+
+    // INVENTORY: monitors.3.7
+    #[test]
+    fn t_monitors_3_7_a_resize_respects_the_grid_column_count() {
+        assert_eq!(resized_width(2, 1, 4, 0), 3);
+        assert_eq!(resized_width(3, 1, 4, 0), 4);
+        assert_eq!(resized_width(4, 1, 4, 0), 4);
+        assert_eq!(resized_width(1, -1, 4, 0), 1);
+        assert_eq!(resized_width(1, 1, 6, 4), 2);
+        assert_eq!(resized_width(1, 5, 6, 4), 2);
+    }
 }

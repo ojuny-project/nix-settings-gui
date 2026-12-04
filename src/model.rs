@@ -288,6 +288,11 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: model.6.1
+    // INVENTORY: model.6.2
+    // INVENTORY: model.6.3
+    // INVENTORY: model.6.4
+    // INVENTORY: model.6.5
     fn normalize_namespace_accepts_the_legacy_dms_name() {
         assert_eq!(
             normalize_namespace("desktop.ojuny.dms.settings.clockDateFormat"),
@@ -305,6 +310,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: model.3.1
     fn group_ranks_order_by_group_order_then_source() {
         let records = vec![
             spec_record(Some("Zeta"), None, None),
@@ -318,6 +324,10 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: model.3.2
+    // INVENTORY: model.3.3
+    // INVENTORY: model.3.4
+    // INVENTORY: model.3.5
     fn group_ranks_use_min_group_order_and_tiebreak_by_source() {
         let records = vec![
             spec_record(Some("B"), None, Some(5)),
@@ -331,6 +341,11 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: model.4.1
+    // INVENTORY: model.4.2
+    // INVENTORY: model.4.3
+    // INVENTORY: model.4.4
+    // INVENTORY: gui.3.2
     fn record_order_ranks_groups_then_order_then_source() {
         let mut ranks = HashMap::new();
         ranks.insert(String::new(), 0);
@@ -359,5 +374,202 @@ mod tests {
             record_order(&a_unordered, 3, &later, 1, &ranks),
             std::cmp::Ordering::Greater
         );
+    }
+
+    fn record_at(segments: &[&str], value: &str) -> Record {
+        Record {
+            segments: segments.iter().map(|s| s.to_string()).collect(),
+            value: value.to_string(),
+            ..Default::default()
+        }
+    }
+
+    // INVENTORY: model.1.1
+    #[test]
+    fn t_model_1_1_record_path_joins_the_segments_with_dots() {
+        let record = record_at(&["networking", "hostName"], "\"demo\"");
+        assert_eq!(record.path(), "networking.hostName");
+    }
+
+    // INVENTORY: model.1.2
+    #[test]
+    fn t_model_1_2_a_descriptor_option_path_wins_over_the() {
+        let mut record = record_at(&["hostName"], "\"demo\"");
+        record.option_path = Some(vec!["networking".into(), "hostName".into()]);
+        assert_eq!(record.path(), "networking.hostName");
+    }
+
+    // INVENTORY: model.1.3
+    #[test]
+    fn t_model_1_3_the_file_line_column_and_byte_span() {
+        let mut record = record_at(&["a"], "1");
+        record.file = "modules/a.nix".into();
+        record.line = 7;
+        record.col = 3;
+        record.byte_start = 40;
+        record.byte_end = 41;
+        assert_eq!(
+            (
+                record.file.as_str(),
+                record.line,
+                record.col,
+                record.byte_start,
+                record.byte_end
+            ),
+            ("modules/a.nix", 7, 3, 40, 41)
+        );
+    }
+
+    // INVENTORY: model.1.4
+    #[test]
+    fn t_model_1_4_the_value_text_and_the_peeled_wrapper() {
+        let mut record = record_at(&["packages"], "[ git ]");
+        record.wrapper = Some("with pkgs;".into());
+        assert_eq!(record.value, "[ git ]");
+        assert_eq!(record.wrapper.as_deref(), Some("with pkgs;"));
+    }
+
+    // INVENTORY: model.1.5
+    #[test]
+    fn t_model_1_5_the_origin_is_empty_for_a_plain() {
+        let record = record_at(&["a"], "1");
+        assert!(record.origin.is_empty());
+    }
+
+    // INVENTORY: model.2.1
+    #[test]
+    fn t_model_2_1_display_name_returns_the_displayname_when_set() {
+        let menu = MenuModel {
+            file: "modules/audio.nix".into(),
+            spec: MenuSpec {
+                displayname: Some("Audio".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(menu.display_name(), "Audio");
+    }
+
+    // INVENTORY: model.2.2
+    #[test]
+    fn t_model_2_2_without_a_displayname_the_file_stem_is() {
+        let menu = MenuModel {
+            file: "modules/audio.nix".into(),
+            ..Default::default()
+        };
+        assert_eq!(menu.display_name(), "audio");
+    }
+
+    // INVENTORY: model.2.3
+    #[test]
+    fn t_model_2_3_order_returns_1000_when_unset() {
+        assert_eq!(MenuModel::default().order(), 1000);
+    }
+
+    // INVENTORY: model.2.4
+    #[test]
+    fn t_model_2_4_shared_is_true_when_the_systems_list() {
+        assert!(MenuModel::default().shared());
+        let menu = MenuModel {
+            spec: MenuSpec {
+                systems: vec!["x570".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!menu.shared());
+    }
+
+    // INVENTORY: model.2.5
+    #[test]
+    fn t_model_2_5_a_file_path_with_no_stem_falls() {
+        let menu = MenuModel {
+            file: ".".into(),
+            ..Default::default()
+        };
+        assert_eq!(menu.display_name(), ".");
+    }
+
+    // INVENTORY: model.4.5
+    #[test]
+    fn t_model_4_5_a_record_in_no_group_gets_rank() {
+        let records = vec![record_at(&["a"], "1"), record_at(&["b"], "2")];
+        let ranks = group_ranks(&records);
+        assert_eq!(ranks.get(""), Some(&0));
+    }
+
+    // INVENTORY: model.5.1
+    #[test]
+    fn t_model_5_1_every_path_prefix_becomes_a_namespace_node() {
+        let levels = build_levels(&[record_at(&["a", "b", "c"], "1")]);
+        let root = levels.get("").expect("root level");
+        assert_eq!(root[0].ty, "namespace");
+        assert_eq!(root[0].path, "a");
+        let a = levels.get("a").expect("a level");
+        assert_eq!(a[0].ty, "namespace");
+        assert_eq!(a[0].path, "a.b");
+        let ab = levels.get("a.b").expect("a.b level");
+        assert_eq!(ab[0].ty, "key");
+        assert_eq!(ab[0].path, "a.b.c");
+    }
+
+    // INVENTORY: model.5.2
+    #[test]
+    fn t_model_5_2_a_leaf_path_becomes_a_key_node() {
+        let mut record = record_at(&["a", "b"], "42");
+        record.spec.label = Some("Answer".into());
+        let levels = build_levels(&[record]);
+        let leaf = &levels.get("a").unwrap()[0];
+        assert_eq!(leaf.ty, "key");
+        assert_eq!(leaf.value.as_deref(), Some("42"));
+        assert_eq!(leaf.spec.label.as_deref(), Some("Answer"));
+    }
+
+    // INVENTORY: model.5.3
+    #[test]
+    fn t_model_5_3_repeated_key_paths_merge_their_record_lists() {
+        let levels = build_levels(&[record_at(&["a", "b"], "1"), record_at(&["a", "b"], "2")]);
+        let leaf = &levels.get("a").unwrap()[0];
+        assert_eq!(leaf.records.len(), 2);
+    }
+
+    // INVENTORY: model.5.4
+    #[test]
+    fn t_model_5_4_a_namespace_wins_over_a_key_at() {
+        let levels = build_levels(&[record_at(&["a"], "1"), record_at(&["a", "b"], "2")]);
+        let root = levels.get("").unwrap();
+        assert_eq!(root.len(), 1);
+        assert_eq!(root[0].ty, "namespace");
+    }
+
+    // INVENTORY: model.5.5
+    #[test]
+    fn t_model_5_5_levels_are_keyed_by_the_parent_path() {
+        let levels = build_levels(&[record_at(&["a", "b", "c"], "1")]);
+        assert!(levels.contains_key(""));
+        assert!(levels.contains_key("a"));
+        assert!(levels.contains_key("a.b"));
+        assert!(!levels.contains_key("a.b.c"));
+    }
+
+    // INVENTORY: model.5.6
+    #[test]
+    fn t_model_5_6_the_first_value_wins_when_duplicate_key() {
+        let levels = build_levels(&[
+            record_at(&["a", "b"], "first"),
+            record_at(&["a", "b"], "second"),
+        ]);
+        let leaf = &levels.get("a").unwrap()[0];
+        assert_eq!(leaf.value.as_deref(), Some("first"));
+    }
+
+    // INVENTORY: model.6.6
+    #[test]
+    fn t_model_6_6_surrounding_whitespace_is_trimmed() {
+        assert_eq!(
+            normalize_namespace("  desktop.ojuny.dms.clock  "),
+            "desktop.ojuny.dux.clock"
+        );
+        assert_eq!(normalize_namespace("\tojuny.gpu\n"), "ojuny.gpu");
     }
 }

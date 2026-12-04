@@ -205,41 +205,65 @@
           }/bin/ci";
         };
 
-        checks.tests = nix-settings-gui;
+        checks = {
+          tests = nix-settings-gui;
 
-        checks.gui = nix-settings-gui.overrideAttrs (old: {
-          nativeBuildInputs = old.nativeBuildInputs ++ [
-            pkgs.gnugrep
-            pkgs.gnused
-            pkgs.xvfb-run
-          ];
-          preCheck = (old.preCheck or "") + ''
-            export XDG_RUNTIME_DIR="$(mktemp -d)"
-            export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share:${pkgs.adwaita-icon-theme}/share:${pkgs.hicolor-icon-theme}/share:''${XDG_DATA_DIRS:-}"
+          gui = nix-settings-gui.overrideAttrs (old: {
+            nativeBuildInputs = old.nativeBuildInputs ++ [
+              pkgs.gnugrep
+              pkgs.gnused
+              pkgs.xvfb-run
+            ];
+            preCheck = (old.preCheck or "") + ''
+              export XDG_RUNTIME_DIR="$(mktemp -d)"
+              export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share:${pkgs.adwaita-icon-theme}/share:${pkgs.hicolor-icon-theme}/share:''${XDG_DATA_DIRS:-}"
+            '';
+            checkPhase = ''
+              runHook preCheck
+              tests="$(cargo test --release --locked -- --ignored --list \
+                | sed -n 's/: test$//p' \
+                | grep -v -e 'metadata::tests::loads_' -e 'plugin_schema::tests::parses_the_real_bar_dropdown_settings')"
+              for test in $tests; do
+                xvfb-run -a cargo test --release --locked -- --exact "$test" --include-ignored
+              done
+              runHook postCheck
+            '';
+          });
+
+          minimal = pkgs.runCommand "check-minimal" { } ''
+            echo ${self.packages.${system}.nix-settings-gui-minimal} >/dev/null
+            touch $out
           '';
-          checkPhase = ''
-            runHook preCheck
-            tests="$(cargo test --release --locked -- --ignored --list \
-              | sed -n 's/: test$//p' \
-              | grep -v -e 'metadata::tests::loads_' -e 'plugin_schema::tests::parses_the_real_bar_dropdown_settings')"
-            for test in $tests; do
-              xvfb-run -a cargo test --release --locked -- --exact "$test" --include-ignored
-            done
-            runHook postCheck
+
+          default = pkgs.runCommand "check-default" { } ''
+            echo ${self.packages.${system}.default} >/dev/null
+            echo ${self.checks.${system}.tests} >/dev/null
+            echo ${self.checks.${system}.gui} >/dev/null
+            touch $out
           '';
-        });
 
-        checks.minimal = pkgs.runCommand "check-minimal" { } ''
-          echo ${self.packages.${system}.nix-settings-gui-minimal} >/dev/null
-          touch $out
-        '';
-
-        checks.default = pkgs.runCommand "check-default" { } ''
-          echo ${self.packages.${system}.default} >/dev/null
-          echo ${self.checks.${system}.tests} >/dev/null
-          echo ${self.checks.${system}.gui} >/dev/null
-          touch $out
-        '';
+          hydra-jobs =
+            assert lib.assertMsg (
+              builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
+            ) "hydraJobs must expose only x86_64-linux";
+            assert lib.assertMsg (
+              self.hydraJobs.x86_64-linux ? full
+            ) "hydraJobs.x86_64-linux must include a full build";
+            pkgs.runCommand "check-hydra-jobs" { } "touch $out";
+        }
+        // lib.mapAttrs' (name: value: lib.nameValuePair "light-nix-${name}" value) (
+          import ./tests/light-nix {
+            inherit
+              self
+              pkgs
+              lib
+              nixpkgs
+              flake-utils
+              tinted-theming
+              system
+              ;
+          }
+        );
 
         devShells.default = pkgs.mkShell {
           nativeBuildInputs =
@@ -270,7 +294,12 @@
       }
     )
     // {
-      hydraJobs = self.checks;
+      hydraJobs = {
+        x86_64-linux = {
+          full = self.packages.x86_64-linux.default;
+          checks = self.checks.x86_64-linux;
+        };
+      };
       lib.mkBinary = mkBinary;
       nixosModules.default = import ./modules/nixos.nix self;
       nixosModules.nix-settings-gui = import ./modules/nixos.nix self;

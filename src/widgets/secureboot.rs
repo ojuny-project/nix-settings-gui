@@ -94,66 +94,40 @@ impl StatusView {
     }
 
     pub(crate) fn update(&self, result: &Result<SecureBootState, String>, configured: bool) {
+        let show_rows = state_rows_shown(result.is_ok());
         match result {
             Err(error) => {
-                self.summary.set_subtitle("Unavailable");
+                self.summary.set_subtitle(unavailable_summary());
                 self.errors.set_subtitle(error);
                 self.errors.set_visible(true);
-                self.firmware.set_visible(false);
-                self.secure_boot.set_visible(false);
-                self.setup.set_visible(false);
-                self.keys.set_visible(false);
-                self.enrollment.set_visible(false);
-                self.vendor.set_visible(false);
-                self.loader.set_visible(false);
-                self.esp.set_visible(false);
+                self.firmware.set_visible(show_rows);
+                self.secure_boot.set_visible(show_rows);
+                self.setup.set_visible(show_rows);
+                self.keys.set_visible(show_rows);
+                self.enrollment.set_visible(show_rows);
+                self.vendor.set_visible(show_rows);
+                self.loader.set_visible(show_rows);
+                self.esp.set_visible(show_rows);
                 self.windows.set_visible(false);
                 self.bitlocker.set_visible(false);
             }
             Ok(state) => {
                 self.summary.set_subtitle(&badge(state, configured));
-                self.firmware.set_visible(true);
-                self.firmware.set_subtitle(&format!(
-                    "{}{}",
-                    if state.efi { "UEFI" } else { "legacy BIOS" },
-                    state
-                        .firmware
-                        .as_deref()
-                        .map(|value| format!(" · {value}"))
-                        .unwrap_or_default()
-                ));
-                self.secure_boot.set_visible(true);
+                self.firmware.set_visible(show_rows);
+                self.firmware.set_subtitle(&firmware_label(state));
+                self.secure_boot.set_visible(show_rows);
                 self.secure_boot.set_subtitle(state.firmware_mode.label());
-                self.setup.set_visible(true);
+                self.setup.set_visible(show_rows);
                 self.setup.set_subtitle(bool_label(state.in_setup_mode()));
-                self.keys.set_visible(true);
+                self.keys.set_visible(show_rows);
                 self.keys.set_subtitle(&key_label(state));
-                self.enrollment.set_visible(true);
-                self.enrollment.set_subtitle(match state.keys_enrolled {
-                    Some(true) => "enrolled from this bundle",
-                    Some(false) => "not enrolled from this bundle",
-                    None => "unknown; repair or enroll to record it",
-                });
-                self.vendor.set_visible(true);
-                self.vendor.set_subtitle(&if state.vendor_keys.is_empty() {
-                    "none".to_string()
-                } else {
-                    state.vendor_keys.join(", ")
-                });
-                self.loader.set_visible(true);
-                self.loader.set_subtitle(&if state.lanzaboote_active {
-                    if state.signed_files == 0 && state.unsigned_files == 0 {
-                        "Lanzaboote detected in the running system".to_string()
-                    } else {
-                        format!(
-                            "Lanzaboote · {} signed, {} unsigned",
-                            state.signed_files, state.unsigned_files
-                        )
-                    }
-                } else {
-                    "Lanzaboote not detected in the running system".to_string()
-                });
-                self.esp.set_visible(true);
+                self.enrollment.set_visible(show_rows);
+                self.enrollment.set_subtitle(enrollment_label(state));
+                self.vendor.set_visible(show_rows);
+                self.vendor.set_subtitle(&vendor_label(state));
+                self.loader.set_visible(show_rows);
+                self.loader.set_subtitle(&loader_label(state));
+                self.esp.set_visible(show_rows);
                 self.esp.set_subtitle(&esp_label(state));
                 self.windows.set_visible(state.windows_present);
                 self.windows
@@ -167,6 +141,57 @@ impl StatusView {
             }
         }
     }
+}
+
+fn firmware_label(state: &SecureBootState) -> String {
+    format!(
+        "{}{}",
+        if state.efi { "UEFI" } else { "legacy BIOS" },
+        state
+            .firmware
+            .as_deref()
+            .map(|value| format!(" · {value}"))
+            .unwrap_or_default()
+    )
+}
+
+fn enrollment_label(state: &SecureBootState) -> &'static str {
+    match state.keys_enrolled {
+        Some(true) => "enrolled from this bundle",
+        Some(false) => "not enrolled from this bundle",
+        None => "unknown; repair or enroll to record it",
+    }
+}
+
+fn vendor_label(state: &SecureBootState) -> String {
+    if state.vendor_keys.is_empty() {
+        "none".to_string()
+    } else {
+        state.vendor_keys.join(", ")
+    }
+}
+
+fn loader_label(state: &SecureBootState) -> String {
+    if state.lanzaboote_active {
+        if state.signed_files == 0 && state.unsigned_files == 0 {
+            "Lanzaboote detected in the running system".to_string()
+        } else {
+            format!(
+                "Lanzaboote · {} signed, {} unsigned",
+                state.signed_files, state.unsigned_files
+            )
+        }
+    } else {
+        "Lanzaboote not detected in the running system".to_string()
+    }
+}
+
+fn unavailable_summary() -> &'static str {
+    "Unavailable"
+}
+
+fn state_rows_shown(collection_ok: bool) -> bool {
+    collection_ok
 }
 
 fn row(title: &str) -> adw::ActionRow {
@@ -430,10 +455,7 @@ pub(crate) fn build_secureboot(record: &Record, ctx: &BuildContext) -> Editor {
     }
 }
 
-fn fill_warnings(warnings: &gtk::Box, state: &SecureBootState, configured: bool) {
-    while let Some(child) = warnings.first_child() {
-        warnings.remove(&child);
-    }
+fn warning_messages(state: &SecureBootState, configured: bool) -> Vec<&'static str> {
     let mut messages = Vec::new();
     if configured && !state.keys_present {
         messages.push(
@@ -475,6 +497,14 @@ fn fill_warnings(warnings: &gtk::Box, state: &SecureBootState, configured: bool)
             "BitLocker is present. Confirm the recovery key in Windows before changing Secure Boot keys.",
         );
     }
+    messages
+}
+
+fn fill_warnings(warnings: &gtk::Box, state: &SecureBootState, configured: bool) {
+    while let Some(child) = warnings.first_child() {
+        warnings.remove(&child);
+    }
+    let messages = warning_messages(state, configured);
     warnings.set_visible(!messages.is_empty());
     for message in messages {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -490,5 +520,179 @@ fn fill_warnings(warnings: &gtk::Box, state: &SecureBootState, configured: bool)
         row.append(&icon);
         row.append(&label);
         warnings.append(&row);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secureboot::FirmwareMode;
+
+    fn state() -> SecureBootState {
+        SecureBootState {
+            efi: true,
+            key_bundle: "/var/lib/sbctl".to_string(),
+            esp_path: Some("/boot".to_string()),
+            ..SecureBootState::default()
+        }
+    }
+
+    fn has(messages: &[&str], needle: &str) -> bool {
+        messages.iter().any(|message| message.contains(needle))
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.1
+    fn the_card_rows_fill_from_collected_live_state() {
+        let mut machine = state();
+        machine.firmware = Some("UEFI 2.70 (Lenovo 0.4720)".to_string());
+        machine.keys_present = true;
+        machine.owner_guid = Some("8ec4b2c3-dc7f-4362-b9a3-0cc17e5a34cd".to_string());
+        machine.keys_enrolled = Some(true);
+        machine.vendor_keys = vec!["microsoft".to_string()];
+        machine.lanzaboote_active = true;
+        machine.signed_files = 2;
+        machine.unsigned_files = 1;
+        machine.esp_free_bytes = Some(512 * 1024 * 1024);
+
+        assert_eq!(firmware_label(&machine), "UEFI · UEFI 2.70 (Lenovo 0.4720)");
+        assert_eq!(enrollment_label(&machine), "enrolled from this bundle");
+        assert_eq!(vendor_label(&machine), "microsoft");
+        assert_eq!(loader_label(&machine), "Lanzaboote · 2 signed, 1 unsigned");
+        assert_eq!(
+            key_label(&machine),
+            "present in /var/lib/sbctl · owner 8ec4b2c3"
+        );
+        assert_eq!(esp_label(&machine), "/boot · 512 MiB free");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.2
+    fn a_failed_collection_shows_unavailable_and_hides_the_state_rows() {
+        assert_eq!(unavailable_summary(), "Unavailable");
+        assert!(!state_rows_shown(false));
+        assert!(state_rows_shown(true));
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.3
+    fn the_badge_text_follows_uefi_configuration_enforcement_lanzaboote_and_setup_mode() {
+        let mut machine = state();
+        assert_eq!(badge(&machine, true), "Configured, rebuild required");
+        assert_eq!(badge(&machine, false), "Disabled in the configuration");
+        machine.efi = false;
+        assert_eq!(badge(&machine, true), "UEFI required");
+
+        let mut machine = state();
+        machine.lanzaboote_active = true;
+        machine.firmware_mode = FirmwareMode::User;
+        assert_eq!(badge(&machine, true), "Enabled and enforced");
+        machine.unsigned_files = 1;
+        assert_eq!(badge(&machine, true), "Enforced, unsigned files found");
+
+        machine.firmware_mode = FirmwareMode::Disabled;
+        machine.setup_mode_enabled = Some(true);
+        assert_eq!(badge(&machine, true), "Ready to enroll keys");
+        machine.setup_mode_enabled = Some(false);
+        assert_eq!(
+            badge(&machine, true),
+            "Installed, Secure Boot disabled in firmware"
+        );
+
+        machine.lanzaboote_active = false;
+        machine.setup_mode_enabled = Some(true);
+        assert_eq!(badge(&machine, true), "Setup mode, rebuild required");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.4
+    fn a_warning_appears_when_no_key_bundle_exists_while_lanzaboote_is_configured() {
+        let machine = state();
+        let messages = warning_messages(&machine, true);
+        assert!(
+            has(&messages, "No Secure Boot key bundle exists"),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.5
+    fn a_warning_appears_for_a_bundle_not_enrolled_and_not_in_setup_mode() {
+        let mut machine = state();
+        machine.keys_present = true;
+        let messages = warning_messages(&machine, true);
+        assert!(
+            has(&messages, "does not have this key bundle enrolled"),
+            "{messages:?}"
+        );
+        machine.setup_mode_enabled = Some(true);
+        assert!(!has(
+            &warning_messages(&machine, true),
+            "does not have this key bundle enrolled"
+        ));
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.6
+    fn a_warning_reminds_the_user_to_enroll_while_in_setup_mode() {
+        let mut machine = state();
+        machine.keys_present = true;
+        machine.setup_mode_enabled = Some(true);
+        let messages = warning_messages(&machine, true);
+        assert!(has(&messages, "Enroll the current keys"), "{messages:?}");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.7
+    fn a_warning_appears_when_secure_boot_is_enforced_without_lanzaboote() {
+        let mut machine = state();
+        machine.keys_present = true;
+        machine.keys_enrolled = Some(true);
+        machine.firmware_mode = FirmwareMode::User;
+        let messages = warning_messages(&machine, true);
+        assert!(
+            has(&messages, "Lanzaboote is not installed yet"),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.8
+    fn a_warning_appears_when_windows_is_present_without_the_microsoft_keys() {
+        let mut machine = state();
+        machine.windows_present = true;
+        let messages = warning_messages(&machine, true);
+        assert!(
+            has(&messages, "Microsoft keys are not enrolled"),
+            "{messages:?}"
+        );
+        machine.vendor_keys = vec!["microsoft".to_string()];
+        assert!(!has(
+            &warning_messages(&machine, true),
+            "Microsoft keys are not enrolled"
+        ));
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.9
+    fn a_warning_appears_when_bitlocker_is_present() {
+        let mut machine = state();
+        machine.bitlocker_present = true;
+        let messages = warning_messages(&machine, true);
+        assert!(has(&messages, "BitLocker is present"), "{messages:?}");
+    }
+
+    #[test]
+    // INVENTORY: secureboot.4.10
+    fn esp_free_space_is_shown_in_gib_or_mib() {
+        let mut machine = state();
+        machine.esp_free_bytes = Some(2 * 1024 * 1024 * 1024);
+        assert_eq!(esp_label(&machine), "/boot · 2.0 GiB free");
+        machine.esp_free_bytes = Some(3 * 1024 * 1024);
+        assert_eq!(esp_label(&machine), "/boot · 3 MiB free");
+        machine.esp_free_bytes = None;
+        assert_eq!(esp_label(&machine), "/boot");
+        machine.esp_path = None;
+        assert_eq!(esp_label(&machine), "/boot");
     }
 }

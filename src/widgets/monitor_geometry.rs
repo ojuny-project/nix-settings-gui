@@ -205,6 +205,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // INVENTORY: monitors.3.1
     fn effective_size_swaps_on_odd_transforms() {
         assert_eq!(effective_size(1920.0, 1080.0, 0.0), (1920.0, 1080.0));
         assert_eq!(effective_size(1920.0, 1080.0, 1.0), (1080.0, 1920.0));
@@ -245,6 +246,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.3.2
     fn release_snaps_to_nearby_edge() {
         let others = vec![(0.0, 0.0, 1000.0, 1000.0)];
         let (x, y) = resolve_release(1005.0, 0.0, 1000.0, 1000.0, &others, 12.0);
@@ -252,6 +254,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.3.3
     fn release_pushes_out_of_overlap() {
         let others = vec![(0.0, 0.0, 1920.0, 1080.0)];
         let (x, y) = resolve_release(100.0, 100.0, 1920.0, 1080.0, &others, 12.0);
@@ -259,6 +262,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.3.4
     fn release_allows_negative_coordinates() {
         let others = vec![(0.0, 0.0, 1920.0, 1080.0)];
         let (x, y) = resolve_release(-20.0, -30.0, 1920.0, 1080.0, &others, 12.0);
@@ -266,6 +270,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: monitors.3.5
     fn release_resolves_chained_overlaps() {
         let others = vec![(0.0, 0.0, 1000.0, 1000.0), (1000.0, 0.0, 1000.0, 1000.0)];
         let (x, y) = resolve_release(500.0, 500.0, 1000.0, 1000.0, &others, 12.0);

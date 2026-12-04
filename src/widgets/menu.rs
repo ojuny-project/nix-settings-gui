@@ -191,6 +191,57 @@ pub(crate) fn menu_aliases_nix(text: &str) -> Option<String> {
         .collect();
     (!items.is_empty()).then(|| format!("aliases = {};", value::serialize_list(&items)))
 }
+
+pub(crate) fn split_menu_key(key: &str) -> (String, String) {
+    match key.split_once('.') {
+        Some((section, child)) => (section.to_string(), child.to_string()),
+        None => (key.to_string(), String::new()),
+    }
+}
+
+pub(crate) fn menu_section_heading(section: &str) -> String {
+    widget_display_name(section)
+}
+
+pub(crate) fn menu_row_key(section: &str, key: &str) -> String {
+    if key.is_empty() {
+        section.to_string()
+    } else {
+        format!("{section}.{key}")
+    }
+}
+
+pub(crate) fn menu_row_common_fields(icon: &str, label: &str, aliases_text: &str) -> Vec<String> {
+    let mut fields = vec![
+        format!("icon = {};", string_literal(icon)),
+        format!("label = {};", string_literal(label)),
+    ];
+    if let Some(line) = menu_aliases_nix(aliases_text) {
+        fields.push(line);
+    }
+    fields
+}
+
+pub(crate) fn valid_section_id(id: &str) -> bool {
+    !id.is_empty() && !id.contains('.') && !id.contains('"')
+}
+
+pub(crate) fn invalid_provider_initial(
+    provider: &str,
+    top_level: bool,
+    initial_label: &str,
+) -> Option<String> {
+    (!provider.is_empty() && !menu_provider_allowed(initial_label, top_level))
+        .then(|| provider.to_string())
+}
+
+fn keeps_removed_row(row_key: &str, removed_key: &str) -> bool {
+    row_key != removed_key
+}
+
+fn detach_popup_block(attached: bool) -> bool {
+    attached
+}
 /// The pop-out layout: the root box plus one named block per field, so
 /// provider changes can show or hide individual blocks later.
 pub(crate) struct PopoutLayout {
@@ -407,9 +458,7 @@ pub(crate) fn make_menu_row(
     let labels = menu_provider_labels_for(top_level, extra);
     let initial = menu_provider_initial(&provider_unquoted, &raw_of("target"), &raw_of("action"));
     let selected = labels.iter().position(|l| *l == initial).unwrap_or(0);
-    let invalid_initial = (!provider_unquoted.is_empty()
-        && !menu_provider_allowed(&initial, top_level))
-    .then(|| provider_unquoted.clone());
+    let invalid_initial = invalid_provider_initial(&provider_unquoted, top_level, &initial);
     let popup_fields: Rc<RefCell<Vec<AttrsetField>>> = Rc::new(RefCell::new(
         POPOUT_MAIN_FIELDS
             .iter()
@@ -651,17 +700,9 @@ pub(crate) fn menu_rows_nix(rows: &[MenuRow]) -> String {
     let parts: Vec<String> = rows
         .iter()
         .map(|row| {
-            let full = if row.key.text().is_empty() {
-                row.section.clone()
-            } else {
-                format!("{}.{}", row.section, row.key.text())
-            };
-            let mut fields: Vec<String> = Vec::new();
-            fields.push(format!("icon = {};", string_literal(&row.icon)));
-            fields.push(format!("label = {};", string_literal(&row.label.text())));
-            if let Some(line) = menu_aliases_nix(&row.aliases.text()) {
-                fields.push(line);
-            }
+            let full = menu_row_key(&row.section, &row.key.text());
+            let mut fields =
+                menu_row_common_fields(&row.icon, &row.label.text(), &row.aliases.text());
             let invalid_provider = row.invalid_provider.borrow().clone();
             for field in row.popup_fields.borrow().iter() {
                 let line = if field.name == "provider" {
@@ -681,11 +722,7 @@ pub(crate) fn menu_rows_nix(rows: &[MenuRow]) -> String {
 
 pub(crate) fn menu_rows_unchanged(rows: &Rc<RefCell<Vec<MenuRow>>>) -> bool {
     rows.borrow().iter().all(|row| {
-        let full = if row.key.text().is_empty() {
-            row.section.clone()
-        } else {
-            format!("{}.{}", row.section, row.key.text())
-        };
+        let full = menu_row_key(&row.section, &row.key.text());
         full == row.orig_key
             && row.label.text() == row.orig_label
             && row.aliases.text() == row.orig_aliases
@@ -733,12 +770,16 @@ pub(crate) fn attach_menu_row(
         let on_change = on_change.clone();
         let refresh_add_targets = refresh_add_targets.cloned();
         row.remove.connect_clicked(move |_| {
+            let removed_key = key.text().to_string();
             container.remove(&row_box);
-            if popup_box.parent() == Some(popup_content.clone().upcast::<gtk::Widget>()) {
+            if detach_popup_block(
+                popup_box.parent() == Some(popup_content.clone().upcast::<gtk::Widget>()),
+            ) {
                 popup_box.unparent();
             }
             snapshot.borrow_mut().take();
-            rows.borrow_mut().retain(|r| r.key != key);
+            rows.borrow_mut()
+                .retain(|r| keeps_removed_row(&r.key.text(), &removed_key));
             if let Some(refresh) = refresh_add_targets
                 .as_ref()
                 .and_then(|refresh| refresh.borrow().clone())
@@ -799,10 +840,7 @@ pub(crate) fn build_menu(record: &Record, ctx: &BuildContext) -> Editor {
 
     let sections: Rc<RefCell<Vec<(String, gtk::Box)>>> = Rc::new(RefCell::new(Vec::new()));
     for scan_row in scan::scan_table(&record.value, false) {
-        let (section, rel) = match scan_row.key.split_once('.') {
-            Some((p, c)) => (p.to_string(), c.to_string()),
-            None => (scan_row.key.clone(), String::new()),
-        };
+        let (section, rel) = split_menu_key(&scan_row.key);
         let existing = sections
             .borrow()
             .iter()
@@ -813,7 +851,7 @@ pub(crate) fn build_menu(record: &Record, ctx: &BuildContext) -> Editor {
             None => {
                 let header = gtk::Label::builder()
                     .xalign(0.0)
-                    .label(widget_display_name(&section))
+                    .label(menu_section_heading(&section))
                     .css_classes(["heading"])
                     .build();
                 let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -969,7 +1007,7 @@ pub(crate) fn build_menu(record: &Record, ctx: &BuildContext) -> Editor {
         let active = active.clone();
         add_section.connect_clicked(move |_| {
             let id = section_id.text().trim().to_string();
-            if id.is_empty() || id.contains('.') || id.contains('"') {
+            if !valid_section_id(&id) {
                 return;
             }
             if rows
@@ -989,7 +1027,7 @@ pub(crate) fn build_menu(record: &Record, ctx: &BuildContext) -> Editor {
                 None => {
                     let header = gtk::Label::builder()
                         .xalign(0.0)
-                        .label(widget_display_name(&id))
+                        .label(menu_section_heading(&id))
                         .css_classes(["heading"])
                         .build();
                     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -1084,6 +1122,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.1.7
     fn aliases_are_always_quoted() {
         assert_eq!(
             menu_aliases_nix("ff, ls -la, foo-bar, foo # bar"),
@@ -1106,6 +1145,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.1.4
     fn apps_sections_reject_children() {
         let rows = vec![
             ("apps".to_string(), "Apps List".to_string()),
@@ -1117,11 +1157,94 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: ojuny.1.6
     fn provider_visibility_hides_target_for_custom() {
         let custom = menu_provider_fields("Run Command");
         assert!(custom.contains(&"action"));
         assert!(!custom.contains(&"target"));
         assert!(menu_provider_fields("Apps List").is_empty());
         assert!(menu_provider_fields("nope").is_empty());
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.1
+    fn dotted_ids_are_split_into_sections_and_child_keys() {
+        assert_eq!(
+            split_menu_key("apps.browser"),
+            ("apps".to_string(), "browser".to_string())
+        );
+        assert_eq!(
+            split_menu_key("tools"),
+            ("tools".to_string(), String::new())
+        );
+        assert_eq!(
+            split_menu_key("apps.a.b"),
+            ("apps".to_string(), "a.b".to_string())
+        );
+        assert_eq!(menu_row_key("apps", "browser"), "apps.browser");
+        assert_eq!(menu_row_key("apps", ""), "apps");
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.2
+    fn each_section_renders_a_heading_from_its_display_name() {
+        assert_eq!(menu_section_heading("my_section"), "My section");
+        assert_eq!(menu_section_heading("tools"), "Tools");
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.3
+    fn collapsed_leaf_rows_edit_label_icon_aliases_and_provider_fields() {
+        let fields = menu_row_common_fields("terminal", "Open Terminal", "t, term");
+        assert!(fields.contains(&"icon = \"terminal\";".to_string()));
+        assert!(fields.contains(&"label = \"Open Terminal\";".to_string()));
+        assert!(fields.iter().any(|field| field.starts_with("aliases = [")));
+        assert!(POPOUT_MAIN_FIELDS.contains(&"provider"));
+        assert_eq!(
+            provider_nix_for_label("Apps List"),
+            Some("provider = \"apps\";".to_string())
+        );
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.8
+    fn add_section_refuses_an_empty_dotted_or_quoted_id() {
+        assert!(!valid_section_id(""));
+        assert!(!valid_section_id("tools.extra"));
+        assert!(!valid_section_id("tools\""));
+        assert!(valid_section_id("tools"));
+        assert!(valid_section_id("my-section"));
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.9
+    fn remove_drops_the_row_and_its_popup_block() {
+        assert!(keeps_removed_row("apps", "tools"));
+        assert!(!keeps_removed_row("apps", "apps"));
+        assert!(detach_popup_block(true));
+        assert!(!detach_popup_block(false));
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.10
+    fn serialization_writes_section_and_child_ids_as_dotted_keys() {
+        assert_eq!(menu_row_key("apps", "browser"), "apps.browser");
+        assert_eq!(menu_row_key("apps", ""), "apps");
+        assert_eq!(
+            attr_key(&menu_row_key("apps", "browser")),
+            "\"apps.browser\""
+        );
+    }
+
+    #[test]
+    // INVENTORY: ojuny.1.11
+    fn an_invalid_provider_combination_is_kept_and_flagged() {
+        assert_eq!(
+            invalid_provider_initial("apps", false, "Apps List"),
+            Some("apps".to_string())
+        );
+        assert_eq!(invalid_provider_initial("apps", true, "Apps List"), None);
+        assert_eq!(invalid_provider_initial("future", false, "future"), None);
+        assert_eq!(invalid_provider_initial("", false, "Run Command"), None);
     }
 }

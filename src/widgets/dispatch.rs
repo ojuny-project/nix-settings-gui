@@ -315,6 +315,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: dispatch.6.2
     fn parses_enum_choices_from_type() {
         assert_eq!(
             enum_choices("one of \"a\", \"b\", \"c\""),
@@ -323,6 +324,11 @@ mod tests {
         assert_eq!(enum_choices("list of string"), None);
     }
     #[test]
+    // INVENTORY: dispatch.5.3
+    // INVENTORY: dispatch.5.4
+    // INVENTORY: dispatch.5.5
+    // INVENTORY: dispatch.5.6
+    // INVENTORY: dispatch.5.10
     fn type_mapping_covers_common_kinds() {
         assert_eq!(widget_from_type("boolean"), Some(WidgetKind::Switch));
         assert_eq!(
@@ -334,6 +340,9 @@ mod tests {
         assert_eq!(widget_from_type("freeform"), None);
     }
     #[test]
+    // INVENTORY: dispatch.1.3
+    // INVENTORY: dispatch.3.1
+    // INVENTORY: dispatch.3.3
     fn list_over_non_list_value_falls_back_to_raw() {
         let mut record = Record {
             value: "builtins.attrValues self.modules.homeManager".to_string(),
@@ -347,6 +356,8 @@ mod tests {
         assert_eq!(choose_widget(&record, None), WidgetKind::List);
     }
     #[test]
+    // INVENTORY: dispatch.2.1
+    // INVENTORY: dispatch.2.2
     fn bounded_spin_promotes_to_slider_only_when_horizontal() {
         let mut record = Record {
             value: "16".to_string(),
@@ -361,6 +372,11 @@ mod tests {
         assert_eq!(choose_widget(&record, None), WidgetKind::Slider);
     }
     #[test]
+    // INVENTORY: dispatch.1.4
+    // INVENTORY: dispatch.4.1
+    // INVENTORY: dispatch.4.2
+    // INVENTORY: dispatch.4.3
+    // INVENTORY: dispatch.4.4
     fn maps_imports_to_module_widgets() {
         let mut record = Record {
             segments: vec!["imports".to_string()],
@@ -408,5 +424,376 @@ mod tests {
             Some(WidgetKind::SecureBoot)
         );
         assert_eq!(WidgetKind::parse("nope"), None);
+    }
+
+    // INVENTORY: dispatch.1.1
+    #[test]
+    fn t_dispatch_1_1_an_explicit_option_widget_wins_over_the() {
+        let mut record = Record {
+            value: "[ 1 2 ]".to_string(),
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::Switch);
+        assert_eq!(
+            choose_widget(&record, Some("list of string")),
+            WidgetKind::Switch
+        );
+    }
+
+    // INVENTORY: dispatch.1.5
+    #[test]
+    fn t_dispatch_1_5_a_nixd_type_is_used_when_no() {
+        let record = Record {
+            value: "true".to_string(),
+            ..Record::default()
+        };
+        assert_eq!(
+            choose_widget(&record, Some("list of string")),
+            WidgetKind::List
+        );
+    }
+
+    // INVENTORY: dispatch.1.6
+    #[test]
+    fn t_dispatch_1_6_the_value_shape_is_used_when_neither() {
+        let list = Record {
+            value: "[ a b ]".to_string(),
+            ..Record::default()
+        };
+        assert_eq!(choose_widget(&list, None), WidgetKind::List);
+        let boolean = Record {
+            value: "true".to_string(),
+            ..Record::default()
+        };
+        assert_eq!(choose_widget(&boolean, None), WidgetKind::Switch);
+    }
+
+    // INVENTORY: dispatch.2.3
+    #[test]
+    fn t_dispatch_2_3_a_spin_with_only_a_minimum_or() {
+        let mut record = Record {
+            value: "1".to_string(),
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::Spin);
+        record.spec.horizontal = true;
+        record.spec.min = Some(1.0);
+        assert_eq!(choose_widget(&record, None), WidgetKind::Spin);
+        record.spec.min = None;
+        record.spec.max = Some(10.0);
+        assert_eq!(choose_widget(&record, None), WidgetKind::Spin);
+    }
+
+    // INVENTORY: dispatch.3.2
+    #[test]
+    fn t_dispatch_3_2_a_packages_widget_over_a_non_list() {
+        let mut record = Record {
+            value: "\"x\"".to_string(),
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::Packages);
+        assert_eq!(choose_widget(&record, None), WidgetKind::Raw);
+    }
+
+    fn gtk_ready() -> bool {
+        gtk::is_initialized() || gtk::init().is_ok()
+    }
+
+    // INVENTORY: dispatch.5.1
+    #[test]
+    fn t_dispatch_5_1_a_type_containing_one_of_maps_to() {
+        assert_eq!(
+            widget_from_type("one of \"a\", \"b\""),
+            Some(WidgetKind::Dropdown)
+        );
+    }
+
+    // INVENTORY: dispatch.5.2
+    #[test]
+    fn t_dispatch_5_2_a_type_with_list_and_package_maps() {
+        assert_eq!(
+            widget_from_type("list of package"),
+            Some(WidgetKind::Packages)
+        );
+    }
+
+    // INVENTORY: dispatch.5.7
+    #[test]
+    fn t_dispatch_5_7_a_type_with_float_number_or_int() {
+        assert_eq!(widget_from_type("float"), Some(WidgetKind::Spin));
+        assert_eq!(widget_from_type("number"), Some(WidgetKind::Spin));
+        assert_eq!(widget_from_type("int"), Some(WidgetKind::Spin));
+    }
+
+    // INVENTORY: dispatch.5.8
+    #[test]
+    fn t_dispatch_5_8_a_type_with_submodule_attribute_set_or() {
+        for kind in ["submodule", "attribute set", "attrs"] {
+            assert_eq!(widget_from_type(kind), Some(WidgetKind::Submodule));
+        }
+    }
+
+    // INVENTORY: dispatch.5.9
+    #[test]
+    fn t_dispatch_5_9_a_type_with_string_maps_to_text() {
+        assert_eq!(widget_from_type("string"), Some(WidgetKind::Text));
+    }
+
+    // INVENTORY: dispatch.5.11
+    #[test]
+    fn t_dispatch_5_11_a_nullor_type_without_a_dedicated_branch() {
+        assert_eq!(widget_from_type("null or int"), Some(WidgetKind::Spin));
+        assert_eq!(widget_from_type("null or string"), Some(WidgetKind::Text));
+    }
+
+    // INVENTORY: dispatch.6.1
+    #[test]
+    fn t_dispatch_6_1_explicit_choices_are_used_first() {
+        let spec = OptionSpec {
+            choices: Some(vec!["explicit".into(), "value".into()]),
+            ..OptionSpec::default()
+        };
+        assert_eq!(
+            resolve_choices(&spec, Some("one of \"a\", \"b\"")),
+            vec!["explicit".to_string(), "value".to_string()]
+        );
+    }
+
+    // INVENTORY: dispatch.6.3
+    #[test]
+    fn t_dispatch_6_3_with_neither_source_the_choice_list_is() {
+        assert!(resolve_choices(&OptionSpec::default(), None).is_empty());
+        assert!(resolve_choices(&OptionSpec::default(), Some("list of string")).is_empty());
+    }
+
+    // INVENTORY: dispatch.6.4
+    #[test]
+    fn t_dispatch_6_4_members_are_read_in_source_order_from() {
+        assert_eq!(
+            enum_choices("one of \"third\", \"first\", \"second\""),
+            Some(vec!["third".into(), "first".into(), "second".into()])
+        );
+    }
+
+    // INVENTORY: dispatch.6.5
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_6_5_a_dropdown_keeps_the_current_value_as() {
+        if !gtk_ready() {
+            return;
+        }
+        let editor = build_dropdown(&["a".into(), "b".into()], "\"c\"");
+        let Editor::Dropdown { combo, choices } = &editor else {
+            panic!("expected a dropdown");
+        };
+        assert_eq!(choices.last().map(String::as_str), Some("\"c\""));
+        assert_eq!(combo.selected(), 2);
+        assert_eq!(editor.to_nix(), "\"c\"");
+    }
+
+    // INVENTORY: dispatch.6.6
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_6_6_a_quoted_dropdown_keeps_numeric_choices_quoted() {
+        if !gtk_ready() {
+            return;
+        }
+        let editor =
+            crate::widgets::basic::build_dropdown_quoted(&["normal".into(), "90".into()], "\"90\"");
+        assert_eq!(editor.to_nix(), "\"90\"");
+    }
+
+    // INVENTORY: dispatch.1.7
+    // INVENTORY: dispatch.7.1
+    // INVENTORY: dispatch.7.3
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_7_1_a_readonly_switch_renders_disabled() {
+        if !gtk_ready() {
+            return;
+        }
+        let mut record = Record {
+            value: "true".to_string(),
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::Switch);
+        record.spec.readonly = true;
+        let editor = build(&record, None, &BuildContext::default());
+        assert!(!editor.root().is_sensitive());
+        assert!(editor.to_nix() == "true");
+    }
+
+    // INVENTORY: dispatch.7.2
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_7_2_a_readonly_text_entry_renders_disabled() {
+        if !gtk_ready() {
+            return;
+        }
+        let mut record = Record {
+            value: "\"value\"".to_string(),
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::Text);
+        record.spec.readonly = true;
+        let editor = build(&record, None, &BuildContext::default());
+        assert!(!editor.root().is_sensitive());
+        assert_eq!(editor.to_nix(), "\"value\"");
+        let Editor::Text(entry) = &editor else {
+            panic!("expected a text entry");
+        };
+        assert_eq!(entry.text(), "value");
+    }
+
+    // INVENTORY: dispatch.3.4
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_3_4_the_raw_fallback_shows_the_value_text() {
+        if !gtk_ready() {
+            return;
+        }
+        let mut record = Record {
+            value: "\"x\"".to_string(),
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::List);
+        let editor = build(&record, None, &BuildContext::default());
+        let Editor::Raw { view, .. } = &editor else {
+            panic!("expected the raw editor");
+        };
+        let buffer = view.buffer();
+        assert_eq!(
+            buffer.text(&buffer.start_iter(), &buffer.end_iter(), false),
+            "\"x\""
+        );
+    }
+
+    // INVENTORY: dispatch.8.1
+    // INVENTORY: dispatch.8.3
+    // INVENTORY: dispatch.8.4
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_8_1_a_change_runs_the_apply_command_with() {
+        if !gtk_ready() {
+            return;
+        }
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let captured = requests.clone();
+        let ctx = BuildContext {
+            apply: Some(Rc::new(move |request| captured.borrow_mut().push(request))),
+            path_prefix: "services.foo".to_string(),
+            ..BuildContext::default()
+        };
+        let record = Record {
+            value: "false".to_string(),
+            segments: vec!["enable".to_string()],
+            spec: OptionSpec {
+                apply_command: Some("systemctl restart foo".to_string()),
+                ..OptionSpec::default()
+            },
+            ..Record::default()
+        };
+        let switch = gtk::Switch::new();
+        let editor = Editor::Switch(switch.clone());
+        connect_apply(&record, &editor, &ctx);
+        switch.set_active(true);
+        let requests = requests.borrow();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].path, "services.foo.enable");
+        assert_eq!(requests[0].command, "systemctl restart foo");
+        assert_eq!(requests[0].value, "true");
+    }
+
+    // INVENTORY: dispatch.8.5
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_8_5_a_record_without_an_apply_command_wires() {
+        if !gtk_ready() {
+            return;
+        }
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let captured = requests.clone();
+        let ctx = BuildContext {
+            apply: Some(Rc::new(move |request| captured.borrow_mut().push(request))),
+            ..BuildContext::default()
+        };
+        let record = Record {
+            value: "false".to_string(),
+            ..Record::default()
+        };
+        let switch = gtk::Switch::new();
+        connect_apply(&record, &Editor::Switch(switch.clone()), &ctx);
+        switch.set_active(true);
+        assert!(requests.borrow().is_empty());
+    }
+
+    // INVENTORY: dispatch.8.2
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn t_dispatch_8_2_a_submodule_control_does_not_wire_an() {
+        if !gtk_ready() {
+            return;
+        }
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let captured = requests.clone();
+        let ctx = BuildContext {
+            apply: Some(Rc::new(move |request| captured.borrow_mut().push(request))),
+            ..BuildContext::default()
+        };
+        let record = Record {
+            value: "{ }".to_string(),
+            segments: vec!["sub".to_string()],
+            spec: OptionSpec {
+                apply_command: Some("systemctl restart foo".to_string()),
+                ..OptionSpec::default()
+            },
+            ..Record::default()
+        };
+        let child_switch = gtk::Switch::new();
+        let child_record = Record {
+            value: "false".to_string(),
+            segments: vec!["enable".to_string()],
+            ..Record::default()
+        };
+        let submodule = Editor::Submodule {
+            root: gtk::Box::new(gtk::Orientation::Vertical, 6),
+            children: vec![(child_record, Editor::Switch(child_switch.clone()))],
+        };
+        connect_apply(&record, &submodule, &ctx);
+        child_switch.set_active(true);
+        assert!(requests.borrow().is_empty());
+
+        let horizontal_switch = gtk::Switch::new();
+        let horizontal = Editor::HorizontalSubmodule {
+            root: gtk::Box::new(gtk::Orientation::Vertical, 6),
+            children: vec![(Record::default(), Editor::Switch(horizontal_switch.clone()))],
+        };
+        connect_apply(&record, &horizontal, &ctx);
+        horizontal_switch.set_active(true);
+        assert!(requests.borrow().is_empty());
+    }
+
+    // INVENTORY: dispatch.1.8
+    #[test]
+    fn t_dispatch_1_8_a_widget_build_over_20_ms_is() {
+        let mut lines = Vec::new();
+        let threshold = std::time::Duration::from_millis(20);
+        crate::timing::report_slow_to(
+            "widget services.foo.enable",
+            std::time::Duration::from_millis(25),
+            threshold,
+            &mut |line| lines.push(line.to_string()),
+        );
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("widget services.foo.enable"), "{lines:?}");
+        assert!(lines[0].starts_with("[nsg-timing]"), "{lines:?}");
+
+        crate::timing::report_slow_to(
+            "widget fast",
+            std::time::Duration::from_millis(10),
+            threshold,
+            &mut |line| lines.push(line.to_string()),
+        );
+        assert_eq!(lines.len(), 1, "a build under 20 ms must stay quiet");
     }
 }

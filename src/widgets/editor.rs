@@ -294,7 +294,7 @@ impl Editor {
             Editor::Submodule { .. } => "{ }".to_string(),
             Editor::HorizontalSubmodule { .. } => "{ }".to_string(),
             Editor::Table { .. } => table_nix(self),
-            Editor::Theme { current, .. } => quote(&current.borrow()),
+            Editor::Theme { current, .. } => super::theme::theme_nix_value(&current.borrow()),
             Editor::StyleChoice { choice, .. } => quote(choice.current.borrow().as_str()),
             Editor::Wallpaper { ui, .. } => ui.borrow().nix_value(),
             Editor::File { ui, .. } => ui.borrow().nix_value(),

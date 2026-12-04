@@ -534,6 +534,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.4.3
     fn usb_disk_with_rm_false_is_external() {
         let parsed = parse_lsblk(SAMPLE).expect("json");
         let disk = &parsed.blockdevices[0];
@@ -584,6 +585,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.1.2
     fn offers_only_unmounted_mountable_internal_partitions() {
         let parsed = parse_lsblk(SAMPLE).expect("json");
         let candidates = internal_candidates(&parsed);
@@ -603,6 +605,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.4.2
     fn unformatted_partitions_exclude_mounted_and_swap() {
         let parsed = parse_lsblk(SAMPLE).expect("json");
         let parts = unformatted_partitions(&parsed);
@@ -610,10 +613,81 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: mounts.4.8
     fn formats_bytes() {
         assert_eq!(format_size(Some(0)), "0 B");
         assert_eq!(format_size(Some(1024)), "1.0 K");
         assert_eq!(format_size(Some(256060514304)), "238.5 G");
         assert_eq!(format_size(None), "?");
+    }
+
+    #[test]
+    // INVENTORY: mounts.4.1
+    fn overview_lists_internal_disks_with_unformatted_partitions() {
+        let text = r#"{
+          "blockdevices": [
+            {"name":"nsgtest0","path":"/dev/nsgtest0","type":"disk","tran":"sata","rm":false,
+             "size":1000,"model":"Test","mountpoints":[],
+             "children":[
+               {"name":"nsgtest0p1","path":"/dev/nsgtest0p1","type":"part","tran":"sata",
+                "rm":false,"fstype":null,"size":1000,"mountpoints":[]}
+             ]}
+          ]
+        }"#;
+        let parsed = parse_lsblk(text).expect("json");
+        let disks = overview(&parsed);
+        assert_eq!(disks.len(), 1);
+        assert_eq!(disks[0].name, "nsgtest0");
+        assert_eq!(disks[0].partitions.len(), 1);
+        assert_eq!(disks[0].partitions[0].name, "nsgtest0p1");
+        assert!(disks[0].partitions[0].fstype.is_none());
+        assert!(!disks[0].partitions[0].mounted);
+    }
+
+    fn shell_path() -> Option<std::path::PathBuf> {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("sh"))
+            .find(|candidate| candidate.is_file())
+            .and_then(|candidate| std::fs::canonicalize(candidate).ok())
+    }
+
+    fn with_path<R>(dir: &std::path::Path, run: impl FnOnce() -> R) -> R {
+        let old = std::env::var_os("PATH");
+        std::env::set_var("PATH", dir);
+        let result = run();
+        match old {
+            Some(old) => std::env::set_var("PATH", old),
+            None => std::env::remove_var("PATH"),
+        }
+        result
+    }
+
+    #[test]
+    // INVENTORY: mounts.4.6
+    fn a_partition_that_already_has_a_filesystem_is_refused() {
+        let _guard = crate::TEST_PATH_LOCK.lock().unwrap();
+        let Some(shell) = shell_path() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("nsg-lsblk-{}", std::process::id()));
+        let formatted = root.join("formatted");
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&formatted).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let stub = formatted.join("lsblk");
+        std::fs::write(&stub, format!("#!{}\nprintf 'ext4\\n'\n", shell.display())).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let stub = empty.join("lsblk");
+        std::fs::write(&stub, format!("#!{}\nprintf '\\n'\n", shell.display())).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(with_path(&formatted, || has_filesystem("/dev/nsgtest0p1")));
+        assert!(!with_path(&empty, || has_filesystem("/dev/nsgtest0p1")));
+        let missing = root.join("missing");
+        std::fs::create_dir_all(&missing).unwrap();
+        assert!(with_path(&missing, || has_filesystem("/dev/nsgtest0p1")));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -213,14 +213,15 @@ pub(crate) struct GridLayoutState {
     pub(crate) programmatic: Rc<Cell<bool>>,
     pub(crate) gesture_moved: Rc<Cell<bool>>,
 }
-pub(crate) fn build_grid_configuration(record: &Record, ctx: &BuildContext) -> Editor {
-    install_grid_css();
+/// Resolve the profile for a grid control: the path picks the surface, then
+/// `gridColumns`, `gridRegistry` and `gridEnabled` override it.
+pub(crate) fn grid_profile_for(record: &Record) -> GridProfile {
     let base = GridProfile::for_path(&record.path()).unwrap_or_else(GridProfile::generic);
     let registry = match record.spec.grid_registry.as_ref() {
         Some(ids) if !ids.is_empty() => ids.clone().into(),
         _ => base.registry.clone(),
     };
-    let profile = GridProfile {
+    GridProfile {
         columns: record
             .spec
             .grid_columns
@@ -229,7 +230,12 @@ pub(crate) fn build_grid_configuration(record: &Record, ctx: &BuildContext) -> E
         has_enabled: base.has_enabled || record.spec.grid_enabled,
         registry,
         ..base
-    };
+    }
+}
+
+pub(crate) fn build_grid_configuration(record: &Record, ctx: &BuildContext) -> Editor {
+    install_grid_css();
+    let profile = grid_profile_for(record);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_hexpand(true);
@@ -1538,6 +1544,11 @@ pub(crate) fn grid_nix(state: &GridLayoutState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsl::OptionSpec;
+    use crate::widgets::grid_catalog::card_size;
+    use crate::widgets::grid_details::{
+        grid_add_tile, grid_delete, grid_resize_step, grid_scaffold_value,
+    };
 
     #[test]
     #[ignore = "needs a display; run with `cargo test -- --ignored`"]
@@ -1722,6 +1733,7 @@ mod tests {
     }
 
     #[test]
+    // INVENTORY: grid.3.2
     fn generic_profile_has_no_catalog_entries() {
         let profile = GridProfile::generic();
         assert!(profile.registry.is_empty());
@@ -1731,6 +1743,7 @@ mod tests {
 
     #[cfg(feature = "ojuny-widgets")]
     #[test]
+    // INVENTORY: grid.3.1
     fn grid_profiles_resolve_by_path() {
         let cc = GridProfile::for_path("programs.ojuny.dux.controlCenterWidgets").unwrap();
         assert_eq!((cc.columns, cc.has_enabled), (8, true));
@@ -1755,6 +1768,283 @@ mod tests {
                 .unwrap()
                 .columns,
             6
+        );
+    }
+
+    fn profile_record(value: &str, spec: OptionSpec) -> Record {
+        Record {
+            segments: vec!["grid".to_string()],
+            value: value.to_string(),
+            spec,
+            ..Record::default()
+        }
+    }
+
+    #[test]
+    // INVENTORY: grid.3.3
+    fn gridcolumns_overrides_the_profile_column_count() {
+        let record = profile_record(
+            "{ }",
+            OptionSpec {
+                grid_columns: Some(3),
+                ..OptionSpec::default()
+            },
+        );
+        let profile = grid_profile_for(&record);
+        assert_eq!(profile.columns, 3);
+        let base = grid_profile_for(&profile_record("{ }", OptionSpec::default()));
+        assert_eq!(base.columns, 6);
+    }
+
+    #[test]
+    // INVENTORY: grid.3.4
+    fn gridregistry_overrides_the_picker_ids() {
+        let record = profile_record(
+            "{ }",
+            OptionSpec {
+                grid_registry: Some(vec!["clock".to_string(), "media".to_string()]),
+                ..OptionSpec::default()
+            },
+        );
+        let profile = grid_profile_for(&record);
+        assert_eq!(
+            &*profile.registry,
+            &["clock".to_string(), "media".to_string()]
+        );
+        assert!(
+            grid_profile_for(&profile_record("{ }", OptionSpec::default()))
+                .registry
+                .is_empty()
+        );
+    }
+
+    #[test]
+    // INVENTORY: grid.3.5
+    fn gridenabled_adds_an_enabled_field() {
+        let record = profile_record(
+            "{ }",
+            OptionSpec {
+                grid_enabled: true,
+                ..OptionSpec::default()
+            },
+        );
+        let profile = grid_profile_for(&record);
+        assert!(profile.has_enabled);
+        let value = grid_scaffold_value(
+            profile,
+            "clock",
+            10,
+            CellRect {
+                col: 0,
+                row: 0,
+                w: 1,
+                h: 1,
+            },
+        );
+        assert!(value.contains("enabled = true;"), "{value}");
+        assert!(!grid_profile_for(&profile_record("{ }", OptionSpec::default())).has_enabled);
+    }
+
+    #[test]
+    // INVENTORY: grid.3.6
+    fn an_unknown_card_id_defaults_to_1x1() {
+        let spec = card_size(GridSurface::Generic, "mystery");
+        assert_eq!((spec.w, spec.h), (1, 1));
+        let value = grid_scaffold_value(
+            GridProfile::generic(),
+            "mystery",
+            10,
+            CellRect {
+                col: 0,
+                row: 0,
+                w: 1,
+                h: 1,
+            },
+        );
+        assert!(value.contains("_order = 10;"), "{value}");
+        assert!(value.contains("col = 0; row = 0; w = 1; h = 1;"), "{value}");
+    }
+
+    #[test]
+    // INVENTORY: grid.3.8
+    fn gridcolumns_clamps_at_1() {
+        let record = profile_record(
+            "{ }",
+            OptionSpec {
+                grid_columns: Some(0),
+                ..OptionSpec::default()
+            },
+        );
+        assert_eq!(grid_profile_for(&record).columns, 1);
+        let negative = profile_record(
+            "{ }",
+            OptionSpec {
+                grid_columns: Some(-4),
+                ..OptionSpec::default()
+            },
+        );
+        assert_eq!(grid_profile_for(&negative).columns, 1);
+    }
+
+    #[cfg(feature = "ojuny-widgets")]
+    #[test]
+    // INVENTORY: grid.4.8
+    fn only_relatable_ids_can_group() {
+        assert!(grid_id_can_group("clock"));
+        assert!(grid_id_can_group("nightMode"));
+        assert!(!grid_id_can_group("user"));
+        assert!(!grid_id_can_group(QUICK_TILES_ID));
+        assert!(!grid_id_can_group("brightnessSlider"));
+        assert!(!grid_id_can_group("volumeSlider"));
+        assert!(!grid_id_can_group("inputVolumeSlider"));
+    }
+
+    fn grid_record(path: &str, value: &str) -> Record {
+        Record {
+            segments: path.split('.').map(str::to_string).collect(),
+            value: value.to_string(),
+            ..Record::default()
+        }
+    }
+
+    fn grid_state(record: &Record) -> Rc<GridLayoutState> {
+        let editor = build_grid_configuration(record, &BuildContext::default());
+        let Editor::Grid { state, .. } = editor else {
+            panic!("grid editor expected");
+        };
+        state
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: grid.1.1
+    // INVENTORY: grid.1.2
+    // INVENTORY: grid.1.3
+    fn cards_are_added_through_the_picker_once() {
+        if gtk::init().is_err() {
+            eprintln!("skipping grid runtime check: no display");
+            return;
+        }
+        let record = grid_record(
+            "controlCenterWidgets",
+            "{ user = { enabled = true; _order = 10; col = 0; row = 0; w = 1; h = 1; }; }",
+        );
+        let state = grid_state(&record);
+        assert_eq!(state.tiles.borrow().len(), 1);
+        grid_add_tile(&state, "settings");
+        assert_eq!(state.tiles.borrow().len(), 2);
+        assert_eq!(*state.selected.borrow(), Some(1));
+        assert!(state.details.first_child().is_some());
+        grid_add_tile(&state, "settings");
+        assert_eq!(state.tiles.borrow().len(), 2);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: grid.1.4
+    fn resize_step_stays_within_the_column_count() {
+        if gtk::init().is_err() {
+            eprintln!("skipping grid runtime check: no display");
+            return;
+        }
+        let record = grid_record(
+            "dashCards",
+            "{ clock = { _order = 10; col = 2; row = 0; w = 2; h = 2; }; }",
+        );
+        let state = grid_state(&record);
+        *state.selected.borrow_mut() = Some(0);
+        grid_resize_step(&state, 10, 0);
+        assert!(state.tiles.borrow()[0].cell.w <= state.profile.columns);
+        grid_resize_step(&state, -100, 0);
+        assert_eq!(state.tiles.borrow()[0].cell.w, 1);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: grid.1.5
+    // INVENTORY: grid.1.6
+    // INVENTORY: grid.1.7
+    fn delete_clear_and_reset_change_the_canvas() {
+        if gtk::init().is_err() {
+            eprintln!("skipping grid runtime check: no display");
+            return;
+        }
+        let record = grid_record(
+            "dashCards",
+            "{ clock = { _order = 10; col = 0; row = 0; w = 2; h = 2; }; media = { _order = 20; col = 2; row = 0; w = 2; h = 1; }; }",
+        );
+        let state = grid_state(&record);
+        *state.selected.borrow_mut() = Some(0);
+        grid_delete(&state);
+        assert_eq!(state.tiles.borrow().len(), 1);
+        assert_eq!(state.tiles.borrow()[0].id, "media");
+
+        let state = grid_state(&record);
+        grid_clear_all(&state);
+        assert!(state.tiles.borrow().is_empty());
+
+        let state = grid_state(&record);
+        state.tiles.borrow_mut()[0].cell.w = 1;
+        grid_reset_layout(&state);
+        let size = card_size(state.profile.surface, "clock");
+        assert_eq!(state.tiles.borrow()[0].cell.w, size.w);
+        assert_eq!(state.tiles.borrow()[0].cell.h, size.h);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: grid.2.9
+    fn a_group_member_is_hidden_only_while_its_parent_exists() {
+        if gtk::init().is_err() {
+            eprintln!("skipping grid runtime check: no display");
+            return;
+        }
+        let record = grid_record(
+            "controlCenterWidgets",
+            "{ quickTiles = { instanceId = \"quickTiles-1\"; enabled = true; _order = 10; col = 0; row = 0; w = 2; h = 1; }; nightMode = { enabled = true; _order = 20; group = \"quickTiles-1\"; w = 2; h = 1; }; }",
+        );
+        let state = grid_state(&record);
+        let member = state
+            .tiles
+            .borrow()
+            .iter()
+            .position(|tile| tile.id == "nightMode")
+            .expect("member");
+        assert!(grid_tile_is_grouped(&state.tiles.borrow(), member));
+        state
+            .tiles
+            .borrow_mut()
+            .retain(|tile| !grid_tile_is_quick_tiles(tile));
+        grid_prune_orphan_groups(&state);
+        assert!(grid_tile_group(&state.tiles.borrow()[0]).is_none());
+        assert!(!grid_tile_is_grouped(&state.tiles.borrow(), 0));
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    // INVENTORY: grid.4.7
+    fn group_members_are_ordered_by_order_then_index() {
+        if gtk::init().is_err() {
+            eprintln!("skipping grid runtime check: no display");
+            return;
+        }
+        let record = grid_record(
+            "controlCenterWidgets",
+            "{ quickTiles = { instanceId = \"quickTiles-1\"; enabled = true; _order = 10; col = 0; row = 0; w = 2; h = 1; }; nightMode = { enabled = true; _order = 30; group = \"quickTiles-1\"; w = 1; h = 1; }; darkMode = { enabled = true; _order = 20; group = \"quickTiles-1\"; w = 1; h = 1; }; idleInhibitor = { enabled = true; _order = 20; group = \"quickTiles-1\"; w = 1; h = 1; }; }",
+        );
+        let state = grid_state(&record);
+        let members = grid_group_members(&state.tiles.borrow(), "quickTiles-1");
+        let ids: Vec<String> = members
+            .iter()
+            .map(|index| state.tiles.borrow()[*index].id.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                "darkMode".to_string(),
+                "idleInhibitor".to_string(),
+                "nightMode".to_string()
+            ]
         );
     }
 }
