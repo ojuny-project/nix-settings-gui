@@ -64,151 +64,151 @@
           postInstall = desktopPostInstall;
         };
     in
-    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
-      system:
-      let
-        pkgs = import nixpkgs { inherit system; };
-        inherit (pkgs) lib;
+    let
+      base = flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          inherit (pkgs) lib;
 
-        runtimePath = lib.makeBinPath (
-          with pkgs;
-          [
-            nix
-            nixd
-            nixfmt
-            wlr-randr
-            curl
-            git
-            libxcrypt
-            openssl
-            sbctl
-            systemd
-            polkit
-          ]
-        );
+          runtimePath = lib.makeBinPath (
+            with pkgs;
+            [
+              nix
+              nixd
+              nixfmt
+              wlr-randr
+              curl
+              git
+              libxcrypt
+              openssl
+              sbctl
+              systemd
+              polkit
+            ]
+          );
 
-        nativeBuildInputs = with pkgs; [
-          pkg-config
-          mold
-          wrapGAppsHook4
-        ];
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            mold
+            wrapGAppsHook4
+          ];
 
-        buildInputs = with pkgs; [
-          gtk4
-          libadwaita
-          glib
-        ];
+          buildInputs = with pkgs; [
+            gtk4
+            libadwaita
+            glib
+          ];
 
-        mkPackage =
-          {
-            withOjunyWidgets ? true,
-            pname ? "nix-settings-gui",
-          }:
-          pkgs.rustPlatform.buildRustPackage {
-            pname = pname;
-            version = "0.1.0";
-            src = lib.fileset.toSource {
-              root = ./.;
-              fileset = lib.fileset.unions [
-                (lib.fileset.fileFilter (f: f.hasExt "rs") ./.)
-                (lib.fileset.fileFilter (
-                  f:
-                  f.name == "Cargo.toml"
-                  || f.name == "Cargo.lock"
-                  || f.name == "org.nix_settings_gui.NixSettingsGui.desktop"
-                ) ./.)
-                ./assets
-                ./modules
-                ./src
-                ./tests
-              ];
+          mkPackage =
+            {
+              withOjunyWidgets ? true,
+              pname ? "nix-settings-gui",
+            }:
+            pkgs.rustPlatform.buildRustPackage {
+              pname = pname;
+              version = "0.1.0";
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  (lib.fileset.fileFilter (f: f.hasExt "rs") ./.)
+                  (lib.fileset.fileFilter (
+                    f:
+                    f.name == "Cargo.toml"
+                    || f.name == "Cargo.lock"
+                    || f.name == "org.nix_settings_gui.NixSettingsGui.desktop"
+                  ) ./.)
+                  ./assets
+                  ./modules
+                  ./src
+                  ./tests
+                ];
+              };
+              cargoLock.lockFile = ./Cargo.lock;
+              cargoBuildFlags = lib.optionals (!withOjunyWidgets) [ "--no-default-features" ];
+
+              TINTED_SCHEMES_DIR = "${tinted-theming}";
+              NSG_SOURCE_REVISION = self.shortRev or self.dirtyShortRev or "unknown";
+
+              RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+              inherit nativeBuildInputs buildInputs;
+
+              doCheck = true;
+
+              preFixup = ''
+                gappsWrapperArgs+=(--prefix PATH : "${runtimePath}")
+              '';
+
+              postInstall = ''
+                install -Dm644 ${./org.nix_settings_gui.NixSettingsGui.desktop} \
+                  "$out/share/applications/org.nix_settings_gui.NixSettingsGui.desktop"
+              '';
+
+              meta = with lib; {
+                description = "A comment-driven settings GUI for Nix";
+                mainProgram = "nix-settings-gui";
+                license = licenses.gpl3Plus;
+                platforms = platforms.linux;
+              };
             };
-            cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = lib.optionals (!withOjunyWidgets) [ "--no-default-features" ];
 
-            TINTED_SCHEMES_DIR = "${tinted-theming}";
-            NSG_SOURCE_REVISION = self.shortRev or self.dirtyShortRev or "unknown";
+          nix-settings-gui = mkPackage { };
+          nix-settings-gui-minimal = mkPackage {
+            withOjunyWidgets = false;
+            pname = "nix-settings-gui-minimal";
+          };
+        in
+        {
+          packages = {
+            inherit nix-settings-gui nix-settings-gui-minimal;
+            default = nix-settings-gui;
+          }
+          // (
+            if binaryInfo != null && binaryInfo.system == system && binaryInfo.latest != "" then
+              {
+                nix-settings-gui-binary = mkBinary { inherit system; };
+              }
+              // (
+                if binaryInfo.releases.${binaryInfo.latest}.packages ? nix-settings-gui-minimal then
+                  {
+                    nix-settings-gui-minimal-binary = mkBinary {
+                      inherit system;
+                      package = "nix-settings-gui-minimal";
+                    };
+                  }
+                else
+                  { }
+              )
+            else
+              { }
+          );
 
-            RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
-            inherit nativeBuildInputs buildInputs;
-
-            doCheck = true;
-
-            preFixup = ''
-              gappsWrapperArgs+=(--prefix PATH : "${runtimePath}")
-            '';
-
-            postInstall = ''
-              install -Dm644 ${./org.nix_settings_gui.NixSettingsGui.desktop} \
-                "$out/share/applications/org.nix_settings_gui.NixSettingsGui.desktop"
-            '';
-
-            meta = with lib; {
-              description = "A comment-driven settings GUI for Nix";
-              mainProgram = "nix-settings-gui";
-              license = licenses.gpl3Plus;
-              platforms = platforms.linux;
-            };
+          apps.default = {
+            type = "app";
+            program = "${nix-settings-gui}/bin/nix-settings-gui";
           };
 
-        nix-settings-gui = mkPackage { };
-        nix-settings-gui-minimal = mkPackage {
-          withOjunyWidgets = false;
-          pname = "nix-settings-gui-minimal";
-        };
-      in
-      {
-        packages = {
-          inherit nix-settings-gui nix-settings-gui-minimal;
-          default = nix-settings-gui;
-        }
-        // (
-          if binaryInfo != null && binaryInfo.system == system && binaryInfo.latest != "" then
-            {
-              nix-settings-gui-binary = mkBinary { inherit system; };
-            }
-            // (
-              if binaryInfo.releases.${binaryInfo.latest}.packages ? nix-settings-gui-minimal then
-                {
-                  nix-settings-gui-minimal-binary = mkBinary {
-                    inherit system;
-                    package = "nix-settings-gui-minimal";
-                  };
-                }
-              else
-                { }
-            )
-          else
-            { }
-        );
+          apps.backend = {
+            type = "app";
+            program = "${nix-settings-gui}/bin/nix-settings-backend";
+          };
 
-        apps.default = {
-          type = "app";
-          program = "${nix-settings-gui}/bin/nix-settings-gui";
-        };
+          apps.ci = {
+            type = "app";
+            program = "${
+              pkgs.writeShellApplication {
+                name = "ci";
+                runtimeInputs = [ pkgs.nix ];
+                text = ''
+                  exec nix flake check "$@"
+                '';
+              }
+            }/bin/ci";
+          };
 
-        apps.backend = {
-          type = "app";
-          program = "${nix-settings-gui}/bin/nix-settings-backend";
-        };
+          checks.tests = nix-settings-gui;
 
-        apps.ci = {
-          type = "app";
-          program = "${
-            pkgs.writeShellApplication {
-              name = "ci";
-              runtimeInputs = [ pkgs.nix ];
-              text = ''
-                exec nix flake check "$@"
-              '';
-            }
-          }/bin/ci";
-        };
-
-        checks = {
-          tests = nix-settings-gui;
-
-          gui = nix-settings-gui.overrideAttrs (old: {
+          checks.gui = nix-settings-gui.overrideAttrs (old: {
             nativeBuildInputs = old.nativeBuildInputs ++ [
               pkgs.gnugrep
               pkgs.gnused
@@ -230,19 +230,19 @@
             '';
           });
 
-          minimal = pkgs.runCommand "check-minimal" { } ''
+          checks.minimal = pkgs.runCommand "check-minimal" { } ''
             echo ${self.packages.${system}.nix-settings-gui-minimal} >/dev/null
             touch $out
           '';
 
-          default = pkgs.runCommand "check-default" { } ''
+          checks.default = pkgs.runCommand "check-default" { } ''
             echo ${self.packages.${system}.default} >/dev/null
             echo ${self.checks.${system}.tests} >/dev/null
             echo ${self.checks.${system}.gui} >/dev/null
             touch $out
           '';
 
-          hydra-jobs =
+          checks.hydra-jobs =
             assert lib.assertMsg (
               builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
             ) "hydraJobs must expose only x86_64-linux";
@@ -250,50 +250,55 @@
               self.hydraJobs.x86_64-linux ? full
             ) "hydraJobs.x86_64-linux must include a full build";
             pkgs.runCommand "check-hydra-jobs" { } "touch $out";
+
+          devShells.default = pkgs.mkShell {
+            nativeBuildInputs =
+              nativeBuildInputs
+              ++ (with pkgs; [
+                cargo
+                rustc
+                rustfmt
+                clippy
+                rust-analyzer
+              ]);
+
+            buildInputs =
+              buildInputs
+              ++ (with pkgs; [
+                nix
+                nixd
+                nixfmt
+                sbctl
+                systemd
+                polkit
+              ]);
+
+            TINTED_SCHEMES_DIR = "${tinted-theming}";
+            NSG_SOURCE_REVISION = self.shortRev or self.dirtyShortRev or "unknown";
+            RUST_SRC_PATH = pkgs.rustPlatform.rustLibSrc;
+          };
         }
-        // lib.mapAttrs' (name: value: lib.nameValuePair "light-nix-${name}" value) (
+      );
+    in
+    base
+    // {
+      checks = builtins.mapAttrs (
+        system: checks:
+        checks
+        // nixpkgs.lib.mapAttrs' (name: value: nixpkgs.lib.nameValuePair "light-nix-${name}" value) (
           import ./tests/light-nix {
             inherit
               self
-              pkgs
-              lib
               nixpkgs
               flake-utils
               tinted-theming
               system
               ;
+            pkgs = import nixpkgs { inherit system; };
+            lib = nixpkgs.lib;
           }
-        );
-
-        devShells.default = pkgs.mkShell {
-          nativeBuildInputs =
-            nativeBuildInputs
-            ++ (with pkgs; [
-              cargo
-              rustc
-              rustfmt
-              clippy
-              rust-analyzer
-            ]);
-
-          buildInputs =
-            buildInputs
-            ++ (with pkgs; [
-              nix
-              nixd
-              nixfmt
-              sbctl
-              systemd
-              polkit
-            ]);
-
-          TINTED_SCHEMES_DIR = "${tinted-theming}";
-          NSG_SOURCE_REVISION = self.shortRev or self.dirtyShortRev or "unknown";
-          RUST_SRC_PATH = pkgs.rustPlatform.rustLibSrc;
-        };
-      }
-    )
-    // {
+        )
+      ) base.checks;
       hydraJobs = {
         x86_64-linux = {
           full =
