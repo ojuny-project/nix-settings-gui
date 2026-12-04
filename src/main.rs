@@ -41,6 +41,8 @@ mod value;
 
 #[cfg(test)]
 pub(crate) static TEST_PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(test)]
+mod flake_contract_tests;
 mod widgets;
 
 fn main() -> glib::ExitCode {

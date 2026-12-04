@@ -89,6 +89,8 @@
           );
 
           nativeBuildInputs = with pkgs; [
+            bash
+            git
             pkg-config
             mold
             wrapGAppsHook4
@@ -129,6 +131,7 @@
               cargoBuildFlags = lib.optionals (!withOjunyWidgets) [ "--no-default-features" ];
 
               TINTED_SCHEMES_DIR = "${tinted-theming}";
+              BASH = "${pkgs.bash}/bin/bash";
               NSG_SOURCE_REVISION = self.shortRev or self.dirtyShortRev or "unknown";
 
               RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
