@@ -119,6 +119,7 @@
                     || f.name == "org.nix_settings_gui.NixSettingsGui.desktop"
                   ) ./.)
                   ./assets
+                  ./flake.nix
                   ./modules
                   ./src
                   ./tests

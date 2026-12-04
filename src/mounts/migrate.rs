@@ -153,7 +153,7 @@ mod tests {
             &["noatime".to_string()],
         );
         std::fs::write(&script_path, text).unwrap();
-        let output = std::process::Command::new("sh")
+        let output = std::process::Command::new("bash")
             .arg(&script_path)
             .output()
             .expect("run migration script");
