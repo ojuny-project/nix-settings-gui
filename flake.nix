@@ -296,7 +296,26 @@
     // {
       hydraJobs = {
         x86_64-linux = {
-          full = self.packages.x86_64-linux.default;
+          full =
+            let
+              pkgs = nixpkgs.legacyPackages.x86_64-linux;
+              lib = pkgs.lib;
+              packageOutputs = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
+              nixosOutputs = lib.mapAttrs (_: config: config.config.system.build.toplevel) (
+                lib.filterAttrs (
+                  _: config:
+                  let
+                    toplevel = config.config.system.build.toplevel or null;
+                  in
+                  toplevel != null && toplevel.system == "x86_64-linux"
+                ) (self.nixosConfigurations or { })
+              );
+              outputs = lib.mapAttrsToList (name: path: { inherit name path; }) (packageOutputs // nixosOutputs);
+            in
+            (pkgs.linkFarm "nix-settings-gui-full" outputs)
+            // {
+              paths = builtins.map (output: output.path) outputs;
+            };
           checks = self.checks.x86_64-linux;
         };
       };

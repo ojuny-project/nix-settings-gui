@@ -511,20 +511,20 @@ in
   "flake-3-1" =
     mkCheck "flake.3.1"
       {
-        program = self.apps.${hostSystem}.default.program;
+        program = builtins.unsafeDiscardStringContext self.apps.${hostSystem}.default.program;
       }
       {
-        program = "${defaultPackage}/bin/nix-settings-gui";
+        program = builtins.unsafeDiscardStringContext "${defaultPackage}/bin/nix-settings-gui";
       };
 
   # INVENTORY: flake.3.2
   "flake-3-2" =
     mkCheck "flake.3.2"
       {
-        program = self.apps.${hostSystem}.backend.program;
+        program = builtins.unsafeDiscardStringContext self.apps.${hostSystem}.backend.program;
       }
       {
-        program = "${defaultPackage}/bin/nix-settings-backend";
+        program = builtins.unsafeDiscardStringContext "${defaultPackage}/bin/nix-settings-backend";
       };
 
   # INVENTORY: flake.3.3
