@@ -875,8 +875,8 @@ pub(crate) fn install_args(
             args.push("--instance".to_string());
             args.push(instance.trim().to_string());
         }
-        args.push("--yes".to_string());
     }
+    args.push("--yes".to_string());
     args.push("--manifest".to_string());
     args.push(manifest_path.to_string());
     args
@@ -2015,6 +2015,8 @@ mod tests {
         module.kind = "meta".into();
         let args = install_args(&module, "/tmp/inputs.json", None);
         assert_eq!(args[0], "ensure");
+        assert!(args.contains(&"--yes".to_string()));
+        assert!(args.contains(&"--manifest".to_string()));
     }
 
     #[test]
