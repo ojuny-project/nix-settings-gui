@@ -118,6 +118,8 @@ services.pipewire.enable = true;
 | `fileDir`     | string          | Directory holding files added by the `file` widget, relative to the file containing the option. Defaults to `./files`. |
 | `fileExtensions` | list of strings | Extensions the `file` widget offers. Defaults to common image and text extensions. |
 | `packageOption` | string        | Full option path of the package that installs the selected `font`, `icon-theme`, or `cursor-theme` value. Selecting a catalog entry stages both values. |
+| `manifestPath` | string | Manifest path read by `server-modules`. Defaults to `/etc/ojuny/server-modules/inputs.json`. |
+| `command`     | string          | CLI command run by `server-modules`. Defaults to `server-modules`. |
 | `monospace`   | boolean         | Restricts a `font` control to monospace catalog entries. |
 | `variant`     | string          | Restricts an `icon-theme` control to `dark` or `light` catalog entries. |
 
@@ -315,6 +317,7 @@ its own interface, such as a Dux Modular Shell or mango IPC call.
 | `docker` | Declarative container list with add, edit, and remove | container-name-keyed attribute set |
 | `mounts` | Mount table with an add row, a disk overview tree, and add/edit modals | mountpoint-keyed attribute set |
 | `secureboot` | Live firmware state, a Lanzaboote toggle, and a guided setup flow | `true` / `false` |
+| `server-modules` | Repository configuration, module catalogue, preview tabs and installed pages | `ojuny.servermodules` attribute set |
 | `raw`       | Monospace Nix editor | verbatim value |
 
 The `mounts` widget attaches to a mountpoint-keyed `fileSystems` attribute set.
@@ -424,9 +427,43 @@ shape.
 | `docker` | a name-keyed container attribute set, e.g. `ojuny.patch.docker.containers` or `virtualisation.oci-containers.containers` | Defaults to `{ image; ports; volumes; environment; autoStart; }`. `imageField`, `portsField`, `volumesField`, `environmentField`, and `autoStartField` replace those names. Add, edit, and remove one container at a time; `environment` is edited as key/value text rows; absent fields stay absent and unknown fields are preserved. |
 | `mounts` | a mountpoint-keyed `fileSystems` attribute set, e.g. `fileSystems` or a user-owned subset | The table shows mount location, drive name, drive UUID and options with Edit, Remove and, where applicable, Migrate. The add row lists non-mounted partitions only, with a mount location field, Add mount, Automount all, Add tmpfs and Add bind mount. A modal collects the required owner, driver, subvolume, size or mode choices; Cancel prevents the add. Unpartitioned drives is a selectable tree of internal disks and unformatted partitions with one Modify button. A mountpoint must be absolute, must not be a duplicate, and must not resolve under `/`, `/nix`, `/boot`, `/efi`, `/bin`, `/lib`, `/var`, or `/etc`. |
 | `secureboot` | `boot.lanzaboote.enable` | Shows live UEFI state from `bootctl` and `sbctl`, edits the Lanzaboote toggle, and opens a guided setup flow. The flow adds the `lanzaboote` flake input, writes the remaining Lanzaboote options, and runs key setup. Existing keys are kept unless the user explicitly removes them. |
+| `server-modules` | `ojuny.servermodules` | Owns repository enable and priority, the duplicate policy, the available module catalogue, the preview tabs and the installed page actions. Reads the manifest at `manifestPath` and calls the `command` as the signed-in user with an argument vector. A missing command shows a warning banner and disables install, ensure, reinstall and remove. |
+
+The `server-modules` widget attaches to the complete `ojuny.servermodules`
+attribute set:
+
+```nix
+/* @option widget = "server-modules"; label = "Server modules"; group = "Modules";
+   manifestPath = "/etc/ojuny/server-modules/inputs.json";
+   command = "server-modules"; */
+ojuny.servermodules = {
+  enable = true;
+  repositories.ojuny-server-modules.enable = true;
+};
+```
+
+It stages `enable`, `duplicatePolicy`, `repositories.<name>.enable` and
+`repositories.<name>.prio` through the normal save path. Every other leaf in the
+attrset is preserved. The configuration region also shows each manifest
+repository's input name, declared URL, locked URL, revision and a warning when
+the declared and locked URLs differ.
+
+The catalogue region reads `list --json` and filters by name, ID and kind. The
+preview region shows the module metadata, dependencies, required repositories,
+source repository, revision and page path, followed by page source and rendered
+page tabs. A meta-module gets one source tab and one rendered tab per member; a
+reusable module requires an instance name.
+
+Install, ensure, reinstall and remove run the CLI immediately. The arguments are
+always passed as a vector. The widget shows a CLI error unchanged and reloads
+the session after a successful action. Remove is refused while the installed
+page has a single enable assignment set to `true`; a page with no single
+readable enable assignment uses the confirmed `--force` path. When the command
+is missing, the warning banner names the command and the `ojuny-server-modules`
+package, and all file actions stay disabled.
 
 A `profileCatalog` file is a JSON object with `profiles`, `gpu_profiles`, and
-`vendor_aliases`. Each profile has `vendor`, `pattern`, `profile`, and `state`.
+`vendor_aliases`.Each profile has `vendor`, `pattern`, `profile`, and `state`.
 Each GPU profile has `profile`, `owns`, and `variants`, where a variant has
 `layout` and an optional `profile`. Each alias has `vendor` and `pattern`. The
 builtin catalog is used when the directive is absent or the file cannot be

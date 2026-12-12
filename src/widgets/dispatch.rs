@@ -22,6 +22,7 @@ use super::monitors::build_monitors;
 use super::mounts::build_mounts;
 use super::nix::unwrap_modifiers;
 use super::secureboot::build_secureboot;
+use super::server_modules::build_server_modules;
 use super::style_choice::PackageBinding;
 use super::submodule::{build_horizontal_submodule, build_submodule};
 use super::table::build_table;
@@ -160,6 +161,7 @@ fn build_editor(record: &Record, type_str: Option<&str>, ctx: &BuildContext) -> 
         WidgetKind::Facter => build_facter(record, type_str, ctx),
         WidgetKind::Docker => build_docker(record),
         WidgetKind::Mounts => build_mounts(record, ctx),
+        WidgetKind::ServerModules => build_server_modules(record, ctx),
         WidgetKind::SecureBoot => build_secureboot(record, ctx),
         WidgetKind::Raw => {
             let (view, root) = build_raw(value_text, spec);
@@ -422,6 +424,10 @@ mod tests {
         assert_eq!(
             WidgetKind::parse("secure-boot"),
             Some(WidgetKind::SecureBoot)
+        );
+        assert_eq!(
+            WidgetKind::parse("server-modules"),
+            Some(WidgetKind::ServerModules)
         );
         assert_eq!(WidgetKind::parse("nope"), None);
     }

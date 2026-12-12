@@ -61,6 +61,19 @@ pub type WallpaperSetHook =
 /// so the widgets stay free of process handling.
 pub type ApplyHook = Rc<dyn Fn(ApplyRequest)>;
 
+/// Runs the `server-modules` CLI with an argument vector and returns its
+/// standard output. Supplied by the app so the widget never builds a shell
+/// string.
+pub type ServerModulesExec = Rc<
+    dyn Fn(super::server_modules::Invocation) -> Result<String, super::server_modules::CliError>,
+>;
+
+/// Reloads the settings session after a successful `server-modules` file action.
+pub type ServerModulesReload = Rc<dyn Fn()>;
+
+/// Reports whether the settings session has staged edits.
+pub type HasStagedEdits = Rc<dyn Fn() -> bool>;
+
 /// Prompts for a password and hands back a generated hash, or `None` when the
 /// prompt was cancelled.
 pub type PasswordPromptHook = Rc<dyn Fn(Box<dyn FnOnce(Option<String>)>)>;
@@ -135,6 +148,7 @@ pub type PresetMap = std::rc::Rc<
 /// Extra context a control needs beyond its own record: the flake's available
 /// module names, split by kind, and the package search hook.
 #[derive(Default, Clone)]
+#[allow(private_interfaces)]
 pub struct BuildContext {
     pub nixos_modules: Vec<String>,
     pub hm_modules: Vec<String>,
@@ -147,6 +161,12 @@ pub struct BuildContext {
     pub wallpaper_set: Option<WallpaperSetHook>,
     /// Runs the apply command of an option that carries one.
     pub apply: Option<ApplyHook>,
+    /// Runs the `server-modules` CLI for the settings widget.
+    pub server_modules: Option<ServerModulesExec>,
+    /// Reloads the session after a successful install, ensure, reinstall or remove.
+    pub server_modules_reload: Option<ServerModulesReload>,
+    /// Whether unsaved edits are staged.
+    pub has_staged_edits: Option<HasStagedEdits>,
     /// Prompts for a password and returns a hash for a user account.
     pub password_prompt: Option<PasswordPromptHook>,
     /// Reads live Secure Boot state.

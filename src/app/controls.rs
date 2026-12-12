@@ -140,6 +140,15 @@ pub(super) fn build_context(app: &Rc<App>) -> widgets::BuildContext {
     ctx.plugin_settings = Some(plugin_settings_hook(app));
     ctx.wallpaper_set = Some(wallpaper_set_hook(app));
     ctx.apply = Some(apply_hook(app));
+    ctx.server_modules = Some(crate::widgets::server_modules::exec_hook());
+    ctx.server_modules_reload = Some({
+        let app = app.clone();
+        Rc::new(move || super::save::rescan(&app, &app.tx))
+    });
+    ctx.has_staged_edits = Some({
+        let app = app.clone();
+        Rc::new(move || !super::save::collect_edits(&app).is_empty())
+    });
     ctx.password_prompt = Some(super::dialogs::password_prompt(app));
     ctx.secureboot_status = Some(super::secureboot::status_hook(app));
     ctx.secureboot_write = Some(super::secureboot::write_hook(app));

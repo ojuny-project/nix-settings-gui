@@ -177,6 +177,10 @@ pub enum Editor {
         orig: Rc<RefCell<Vec<MountRow>>>,
         on_change: ChangeHook,
     },
+    ServerModules {
+        root: gtk::Box,
+        state: Rc<RefCell<super::server_modules::ServerModulesState>>,
+    },
     SecureBoot {
         root: gtk::Box,
         toggle: gtk::Switch,
@@ -230,6 +234,7 @@ impl Editor {
             Editor::Facter { root, .. } => root.clone().upcast(),
             Editor::Docker { root, .. } => root.clone().upcast(),
             Editor::Mounts { root, .. } => root.clone().upcast(),
+            Editor::ServerModules { root, .. } => root.clone().upcast(),
             Editor::SecureBoot { root, .. } => root.clone().upcast(),
             #[cfg(feature = "ojuny-widgets")]
             Editor::SysmonConfig { ui, .. } => ui.root(),
@@ -350,6 +355,9 @@ impl Editor {
                 .unwrap_or_else(|| quote("auto")),
             Editor::Docker { .. } => docker_nix(self),
             Editor::Mounts { .. } => mounts_nix(self),
+            Editor::ServerModules { state, .. } => {
+                super::server_modules::server_modules_value(&state.borrow())
+            }
             Editor::SecureBoot { toggle, .. } => {
                 if toggle.is_active() { "true" } else { "false" }.to_string()
             }
@@ -477,6 +485,10 @@ impl Editor {
                 rows, orig_count, ..
             } => docker_unchanged(rows, *orig_count),
             Editor::Mounts { rows, orig, .. } => mounts_unchanged(rows, orig),
+            Editor::ServerModules { state, .. } => {
+                let state = state.borrow();
+                super::server_modules::server_modules_value(&state) == state.config.baseline
+            }
             Editor::SecureBoot { toggle, .. } => toggle.is_active() == truthy(original),
             #[cfg(feature = "ojuny-widgets")]
             Editor::SysmonConfig { ui, original, .. } => ui.unchanged(original),
@@ -709,6 +721,9 @@ impl Editor {
             }
             Editor::Mounts { on_change, .. } => {
                 *on_change.borrow_mut() = Some(update.clone());
+            }
+            Editor::ServerModules { state, .. } => {
+                *state.borrow().on_change.borrow_mut() = Some(update.clone());
             }
             Editor::SecureBoot { toggle, .. } => {
                 let update = update.clone();

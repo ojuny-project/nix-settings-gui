@@ -318,6 +318,7 @@ pub fn literal_for_widget(widget: WidgetKind, value: &str) -> String {
         | WidgetKind::Dock
         | WidgetKind::Docker
         | WidgetKind::Mounts
+        | WidgetKind::ServerModules
         | WidgetKind::GridConfiguration => expr_literal(value),
     }
 }
@@ -789,6 +790,7 @@ mod tests {
             WidgetKind::GridConfiguration,
             WidgetKind::Docker,
             WidgetKind::Mounts,
+            WidgetKind::ServerModules,
         ] {
             assert_eq!(literal_for_widget(kind, "{ a = 1; }"), "{ a = 1; }");
         }

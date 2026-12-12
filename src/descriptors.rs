@@ -56,6 +56,10 @@ pub struct Descriptor {
     pub apply_command: Option<String>,
     #[serde(default, rename = "disabledFeatures", alias = "disabled_features")]
     pub disabled_features: Option<Vec<String>>,
+    #[serde(default, rename = "manifestPath", alias = "manifest_path")]
+    pub manifest_path: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
 }
 
 impl Descriptor {
@@ -74,6 +78,8 @@ impl Descriptor {
             order: self.order,
             apply_command: self.apply_command.clone(),
             disabled_features: self.disabled_features.clone(),
+            manifest_path: self.manifest_path.clone(),
+            command: self.command.clone(),
             ..OptionSpec::default()
         };
         match self.tier {
@@ -702,6 +708,8 @@ mod tests {
             tier: Tier::Normal,
             apply_command: None,
             disabled_features: None,
+            manifest_path: None,
+            command: None,
         }
     }
 
@@ -1241,6 +1249,27 @@ mod tests {
     fn t_descriptors_9_3_omitting_the_key_leaves_it_unset() {
         let parsed = parse(r#"[{"path": "a.b", "widget": "text"}]"#).unwrap();
         assert_eq!(parsed[0].spec().disabled_features, None);
+    }
+
+    #[test]
+    fn server_modules_descriptor_accepts_manifest_and_command() {
+        let parsed = parse(
+            r#"[{"path": "ojuny.servermodules", "widget": "server-modules", "manifestPath": "/tmp/inputs.json", "command": "fixture-server-modules"}]"#,
+        )
+        .unwrap();
+        let spec = parsed[0].spec();
+        assert_eq!(spec.widget, Some(WidgetKind::ServerModules));
+        assert_eq!(spec.manifest_path.as_deref(), Some("/tmp/inputs.json"));
+        assert_eq!(spec.command.as_deref(), Some("fixture-server-modules"));
+
+        let parsed = parse(
+            r#"[{"path": "ojuny.servermodules", "widget": "server-modules", "manifest_path": "/tmp/x.json"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed[0].spec().manifest_path.as_deref(),
+            Some("/tmp/x.json")
+        );
     }
 
     // INVENTORY: descriptors.9.4

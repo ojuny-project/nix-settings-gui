@@ -295,6 +295,7 @@ pub enum WidgetKind {
     Docker,
     SecureBoot,
     Mounts,
+    ServerModules,
     Raw,
 }
 
@@ -337,6 +338,7 @@ impl WidgetKind {
             "docker" => Self::Docker,
             "secureboot" | "secure-boot" => Self::SecureBoot,
             "mounts" | "mount" => Self::Mounts,
+            "server-modules" | "servermodules" => Self::ServerModules,
             "raw" => Self::Raw,
             _ => return None,
         })
@@ -512,6 +514,12 @@ pub struct OptionSpec {
     /// relative to the attached option, for example `width`, `hdr`, or
     /// `hdr.sdrEotf`.
     pub disabled_features: Option<Vec<String>>,
+    /// Manifest path read by the `server-modules` widget. Defaults to
+    /// `/etc/ojuny/server-modules/inputs.json`.
+    pub manifest_path: Option<String>,
+    /// CLI command run by the `server-modules` widget. Defaults to
+    /// `server-modules`.
+    pub command: Option<String>,
 }
 
 impl OptionSpec {
@@ -575,6 +583,8 @@ impl OptionSpec {
             apply_command: d.string("applyCommand"),
             home_manager: d.bool("homeManager").unwrap_or(false),
             disabled_features: d.strings("disabledFeatures"),
+            manifest_path: d.string("manifestPath"),
+            command: d.string("command"),
         }
     }
 }
@@ -1134,6 +1144,25 @@ mod tests {
     }
 
     #[test]
+    fn parses_server_modules_widget_and_descriptor_fields() {
+        let text = "/* @option widget = \"server-modules\"; manifestPath = \"/tmp/inputs.json\"; command = \"fixture-server-modules\"; */";
+        let (kind, directives) = parse_comment(text).unwrap();
+        assert_eq!(kind, MarkerKind::Option);
+        let spec = OptionSpec::from_directives(&directives);
+        assert_eq!(spec.widget, Some(WidgetKind::ServerModules));
+        assert_eq!(spec.manifest_path.as_deref(), Some("/tmp/inputs.json"));
+        assert_eq!(spec.command.as_deref(), Some("fixture-server-modules"));
+        assert_eq!(
+            WidgetKind::parse("server-modules"),
+            Some(WidgetKind::ServerModules)
+        );
+        assert_eq!(
+            WidgetKind::parse("servermodules"),
+            Some(WidgetKind::ServerModules)
+        );
+    }
+
+    #[test]
     // INVENTORY: dsl.4.2
     // INVENTORY: dsl.5.3
     fn unknown_widget_name_yields_none_spec() {
@@ -1260,6 +1289,7 @@ mod tests {
             ("cursors", WidgetKind::CursorTheme),
             ("secure-boot", WidgetKind::SecureBoot),
             ("mount", WidgetKind::Mounts),
+            ("server-modules", WidgetKind::ServerModules),
         ] {
             assert_eq!(WidgetKind::parse(alias), Some(kind), "{alias}");
         }

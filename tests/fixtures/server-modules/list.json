@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "duplicatePolicy": "priority",
+  "repositories": [
+    {
+      "name": "ojuny-server-modules",
+      "input": "ojuny-server-modules",
+      "declaredUrl": "github:ojuny-project/ojuny-server-modules",
+      "lockedUrl": "github:ojuny-project/ojuny-server-modules",
+      "rev": "1111111111111111111111111111111111111111",
+      "enabled": true,
+      "prio": 0
+    },
+    {
+      "name": "acme-modules",
+      "input": "acme-modules",
+      "declaredUrl": "github:acme/server-modules",
+      "lockedUrl": "git+https://example.invalid/acme/server-modules",
+      "rev": "2222222222222222222222222222222222222222",
+      "enabled": false,
+      "prio": 5
+    }
+  ],
+  "modules": [
+    {
+      "repo": "ojuny-server-modules",
+      "id": "nextcloud",
+      "resolvedId": "nextcloud",
+      "name": "Nextcloud",
+      "description": "Cloud storage, calendar and contacts service.",
+      "version": 2,
+      "backendVersion": 1,
+      "kind": "service",
+      "reusable": false,
+      "optionPath": "nextcloud",
+      "dependencies": ["databases"],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "installed": true,
+      "installedVersion": 1,
+      "available": true,
+      "reason": null
+    },
+    {
+      "repo": "ojuny-server-modules",
+      "id": "nginx",
+      "resolvedId": "nginx",
+      "name": "Nginx",
+      "description": "Reusable local web server for static sites and upstreams.",
+      "version": 1,
+      "backendVersion": 1,
+      "kind": "reusable",
+      "reusable": true,
+      "optionPath": "nginx",
+      "dependencies": [],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "installed": false,
+      "installedVersion": null,
+      "available": true,
+      "reason": null
+    },
+    {
+      "repo": "ojuny-server-modules",
+      "id": "media",
+      "resolvedId": "media",
+      "name": "Media stack",
+      "description": "Bundle of the individual media service pages.",
+      "version": 1,
+      "backendVersion": 1,
+      "kind": "meta",
+      "reusable": false,
+      "optionPath": "",
+      "dependencies": [],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "installed": false,
+      "installedVersion": null,
+      "available": false,
+      "reason": "missing required repository acme-modules"
+    }
+  ]
+}

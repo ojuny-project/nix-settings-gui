@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "baseContractVersion": 1,
+  "duplicatePolicy": "priority",
+  "repositories": [
+    {
+      "name": "ojuny-server-modules",
+      "input": "ojuny-server-modules",
+      "declaredUrl": "github:ojuny-project/ojuny-server-modules",
+      "lockedUrl": "github:ojuny-project/ojuny-server-modules",
+      "rev": "1111111111111111111111111111111111111111",
+      "path": "/nix/store/ojuny-server-modules",
+      "enabled": true,
+      "prio": 0
+    },
+    {
+      "name": "acme-modules",
+      "input": "acme-modules",
+      "declaredUrl": "github:acme/server-modules",
+      "lockedUrl": "git+https://example.invalid/acme/server-modules",
+      "rev": "2222222222222222222222222222222222222222",
+      "path": "/nix/store/acme-modules",
+      "enabled": false,
+      "prio": 5
+    }
+  ],
+  "modules": [
+    {
+      "repo": "ojuny-server-modules",
+      "id": "nextcloud",
+      "name": "Nextcloud",
+      "description": "Cloud storage, calendar and contacts service.",
+      "version": 2,
+      "backendVersion": 1,
+      "kind": "service",
+      "factory": "mkNextcloud",
+      "optionPath": "nextcloud",
+      "page": "tests/fixtures/server-modules/page-nextcloud.nix",
+      "dependencies": ["databases"],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "reusable": false,
+      "defaultInstance": null
+    },
+    {
+      "repo": "ojuny-server-modules",
+      "id": "nginx",
+      "name": "Nginx",
+      "description": "Reusable local web server for static sites and upstreams.",
+      "version": 1,
+      "backendVersion": 1,
+      "kind": "reusable",
+      "factory": "mkNginx",
+      "optionPath": "nginx",
+      "page": "tests/fixtures/server-modules/page-nginx.nix",
+      "dependencies": [],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "reusable": true,
+      "defaultInstance": "proxy1"
+    },
+    {
+      "repo": "ojuny-server-modules",
+      "id": "media",
+      "name": "Media stack",
+      "description": "Bundle of the individual media service pages.",
+      "version": 1,
+      "backendVersion": 1,
+      "kind": "meta",
+      "dependencies": [],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "members": ["media-stack", "media-movies"]
+    },
+    {
+      "repo": "ojuny-server-modules",
+      "id": "media-stack",
+      "name": "Media stack base",
+      "description": "Shared media storage and networking.",
+      "version": 1,
+      "backendVersion": 1,
+      "kind": "service",
+      "factory": "mkMediaStack",
+      "optionPath": "media_stack",
+      "page": "tests/fixtures/server-modules/page-media-stack.nix",
+      "dependencies": [],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "reusable": false,
+      "defaultInstance": null
+    },
+    {
+      "repo": "ojuny-server-modules",
+      "id": "media-movies",
+      "name": "Media movies",
+      "description": "Movie library service.",
+      "version": 1,
+      "backendVersion": 1,
+      "kind": "service",
+      "factory": "mkMediaMovies",
+      "optionPath": "media_movies",
+      "page": "tests/fixtures/server-modules/page-media-movies.nix",
+      "dependencies": ["media-stack"],
+      "requiresRepositories": ["ojuny-server-modules"],
+      "reusable": false,
+      "defaultInstance": null
+    }
+  ]
+}

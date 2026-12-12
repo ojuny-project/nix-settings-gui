@@ -1,0 +1,31 @@
+#!/bin/sh
+# Fixture stand-in for the server-modules CLI. It serves the checked-in fixture
+# manifest and catalogue so widget tests never need the real module repository.
+set -eu
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+command=${1:-}
+case "$command" in
+  list)
+    cat "$dir/list.json"
+    ;;
+  show)
+    printf '{"repo":"ojuny-server-modules","id":"nextcloud","repository":"ojuny-server-modules","page":"tests/fixtures/server-modules/page-nextcloud.nix"}\n'
+    ;;
+  render)
+    case "${2:-}" in
+      ojuny-server-modules:media)
+        printf '{"module":"media","pages":[{"member":"media-stack","content":"{ services.media_stack.enable = false; }"},{"member":"media-movies","content":"{ services.media_movies.enable = false; }"}]}\n'
+        ;;
+      *)
+        printf '{"module":"nextcloud","content":"{ services.nextcloud.enable = false; }"}\n'
+        ;;
+    esac
+    ;;
+  install|ensure|reinstall|remove)
+    printf '%s ok\n' "$command"
+    ;;
+  *)
+    printf 'fixture server-modules: unknown command %s\n' "$command" >&2
+    exit 2
+    ;;
+esac
