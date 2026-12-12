@@ -52,14 +52,11 @@ fn dropdown_rows(
     let mut labels: Vec<String> = choices.to_vec();
     let mut literals = dropdown_literals(choices, literal);
     if !literals.iter().any(|l| l == current) {
-        for existing in literals.iter_mut() {
-            if existing.is_empty() {
-                *existing = current.to_string();
-                break;
-            }
-        }
-        if !literals.iter().any(|l| l == current) {
-            labels.push(value_text.trim().to_string());
+        if let Some(index) = choices.iter().position(|choice| choice.trim().is_empty()) {
+            labels[index] = current.to_string();
+            literals[index] = current.to_string();
+        } else {
+            labels.push(current.to_string());
             literals.push(current.to_string());
         }
     }

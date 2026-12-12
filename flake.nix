@@ -246,15 +246,6 @@
             touch $out
           '';
 
-          checks.hydra-jobs =
-            assert lib.assertMsg (
-              builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
-            ) "hydraJobs must expose only x86_64-linux";
-            assert lib.assertMsg (
-              self.hydraJobs.x86_64-linux ? full
-            ) "hydraJobs.x86_64-linux must include a full build";
-            pkgs.runCommand "check-hydra-jobs" { } "touch $out";
-
           devShells.default = pkgs.mkShell {
             nativeBuildInputs =
               nativeBuildInputs
@@ -286,51 +277,6 @@
     in
     base
     // {
-      checks = builtins.mapAttrs (
-        system: checks:
-        checks
-        // nixpkgs.lib.mapAttrs' (name: value: nixpkgs.lib.nameValuePair "light-nix-${name}" value) (
-          import ./tests/light-nix {
-            inherit
-              self
-              nixpkgs
-              flake-utils
-              tinted-theming
-              system
-              ;
-            pkgs = import nixpkgs { inherit system; };
-            lib = nixpkgs.lib;
-          }
-        )
-      ) base.checks;
-      hydraJobs = {
-        x86_64-linux =
-          let
-            pkgs = nixpkgs.legacyPackages.x86_64-linux;
-            lib = pkgs.lib;
-            packageOutputs = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
-            nixosOutputs = lib.mapAttrs (_: config: config.config.system.build.toplevel) (
-              lib.filterAttrs (
-                _: config:
-                let
-                  toplevel = config.config.system.build.toplevel or null;
-                in
-                toplevel != null && toplevel.system == "x86_64-linux"
-              ) (self.nixosConfigurations or { })
-            );
-            outputs = lib.mapAttrsToList (name: path: { inherit name path; }) (packageOutputs // nixosOutputs);
-          in
-          packageOutputs
-          // lib.mapAttrs' (name: path: lib.nameValuePair "system-${name}" path) nixosOutputs
-          // {
-            full =
-              (pkgs.linkFarm "nix-settings-gui-full" outputs)
-              // {
-                paths = builtins.map (output: output.path) outputs;
-              };
-            checks = self.checks.x86_64-linux;
-          };
-      };
       lib.mkBinary = mkBinary;
       nixosModules.default = import ./modules/nixos.nix self;
       nixosModules.nix-settings-gui = import ./modules/nixos.nix self;

@@ -549,26 +549,6 @@ in
         grep -q "flake check" ci-help.txt
       '';
 
-  # INVENTORY: flake.4.3
-  "flake-4-3" =
-    mkCheck "flake.4.3"
-      {
-        hydraNames = builtins.attrNames self.hydraJobs.${hostSystem};
-        sameNames =
-          builtins.attrNames self.hydraJobs.${hostSystem} == builtins.attrNames self.checks.${hostSystem};
-        nestedMatches =
-          builtins.attrNames self.hydraJobs.${hostSystem}.checks
-          == builtins.attrNames self.checks.${hostSystem};
-      }
-      {
-        hydraNames = [
-          "checks"
-          "full"
-        ];
-        sameNames = false;
-        nestedMatches = true;
-      };
-
   # INVENTORY: flake.5.1
   "flake-5-1" =
     let

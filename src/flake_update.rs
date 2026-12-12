@@ -297,6 +297,10 @@ fn is_local(reference: &FlakeRef) -> bool {
 mod tests {
     use super::*;
 
+    fn shell() -> Command {
+        Command::new(std::env::var("BASH").unwrap_or_else(|_| "bash".to_string()))
+    }
+
     #[test]
     // INVENTORY: refs.7.10
     fn reads_locked_metadata_with_top_level_fallback() {
@@ -383,7 +387,7 @@ mod tests {
 
     #[test]
     fn reports_a_completed_command_with_its_output() {
-        let mut command = Command::new("sh");
+        let mut command = shell();
         command.args(["-c", "printf ok"]);
         let output = run_with_timeout(
             command,
@@ -399,7 +403,7 @@ mod tests {
     #[test]
     // INVENTORY: refs.7.8
     fn kills_a_command_that_exceeds_the_deadline() {
-        let mut command = Command::new("sh");
+        let mut command = shell();
         command.args(["-c", "sleep 5"]);
         let error = run_with_timeout(
             command,
@@ -414,7 +418,7 @@ mod tests {
     #[test]
     // INVENTORY: refs.7.9
     fn stops_a_command_when_cancelled() {
-        let mut command = Command::new("sh");
+        let mut command = shell();
         command.args(["-c", "sleep 5"]);
         let cancel = AtomicBool::new(true);
         let error =
