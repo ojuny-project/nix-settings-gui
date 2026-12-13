@@ -973,11 +973,19 @@ mod tests {
             .expect("the search entry has a result scroller")
             .downcast::<gtk::ScrolledWindow>()
             .expect("the second popover child is a scrolled window");
-        let list = scrolled
+        let child = scrolled
             .child()
-            .expect("the scroller holds the result list")
-            .downcast::<gtk::ListBox>()
-            .expect("the scroller child is a list box");
+            .expect("the scroller holds the result list");
+        let list = match child.clone().downcast::<gtk::ListBox>() {
+            Ok(list) => list,
+            Err(_) => child
+                .downcast::<gtk::Viewport>()
+                .expect("the scroller child is a viewport or a list box")
+                .child()
+                .expect("the viewport holds the result list")
+                .downcast::<gtk::ListBox>()
+                .expect("the viewport child is a list box"),
+        };
         (search, list)
     }
 
