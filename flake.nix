@@ -92,6 +92,7 @@
 
           nativeBuildInputs = with pkgs; [
             bash
+            coreutils
             git
             pkg-config
             mold
