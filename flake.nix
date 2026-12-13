@@ -17,10 +17,12 @@
       flake-utils,
       tinted-theming,
       ...
-    }:
+    }@inputs:
     let
       binaryInfo =
-        if builtins.pathExists ./binary-url.json then
+        if inputs ? binaryInfo then
+          inputs.binaryInfo
+        else if builtins.pathExists ./binary-url.json then
           builtins.fromJSON (builtins.readFile ./binary-url.json)
         else
           null;

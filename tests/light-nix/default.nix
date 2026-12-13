@@ -9,6 +9,7 @@
 }:
 let
   hostSystem = system;
+  foreignSystem = if hostSystem == "aarch64-linux" then "x86_64-linux" else "aarch64-linux";
 
   repo = self.outPath;
   flakeText = builtins.readFile (repo + "/flake.nix");
@@ -83,16 +84,19 @@ let
       ]);
   };
 
-  sourceWithBinary =
-    name: info:
-    pkgs.runCommandLocal name { } ''
-      cp -a ${repo}/. $out
-      chmod -R u+w $out
-      printf '%s' ${lib.escapeShellArg (builtins.toJSON info)} > $out/binary-url.json
-    '';
-
   variantWithoutBinary = evaluateFlake sourceWithoutBinary;
-  variantWithBinary = name: info: evaluateFlake (sourceWithBinary name info);
+  variantWithBinary =
+    info:
+    let
+      variant = (import "${repo}/flake.nix").outputs {
+        self = variant;
+        inherit nixpkgs flake-utils tinted-theming;
+        binaryInfo = info;
+      };
+    in
+    variant;
+
+  variantWithHostBinary = variantWithBinary (binaryInfo // { system = hostSystem; });
 
   sysPlain = nixos [ ];
   sysEnabled = nixos [ { services."nix-settings-gui".enable = true; } ];
@@ -437,9 +441,7 @@ in
   # INVENTORY: flake.2.4
   "flake-2-4" =
     let
-      variant = variantWithBinary "nsg-binary-foreign-system" (
-        binaryInfo // { system = "aarch64-linux"; }
-      );
+      variant = variantWithBinary (binaryInfo // { system = foreignSystem; });
     in
     mkCheck "flake.2.4" (builtins.attrNames variant.packages.${hostSystem}) [
       "default"
@@ -450,7 +452,7 @@ in
   # INVENTORY: flake.2.5
   "flake-2-5" =
     let
-      variant = variantWithBinary "nsg-binary-empty-latest" (binaryInfo // { latest = ""; });
+      variant = variantWithBinary (binaryInfo // { latest = ""; });
     in
     mkCheck "flake.2.5" (builtins.attrNames variant.packages.${hostSystem}) [
       "default"
@@ -461,8 +463,12 @@ in
   # INVENTORY: flake.2.6
   "flake-2-6" =
     let
-      variant = variantWithBinary "nsg-binary-gui-only-release" (
-        binaryInfo // { latest = "v0.1.0-hotfix-1"; }
+      variant = variantWithBinary (
+        binaryInfo
+        // {
+          system = hostSystem;
+          latest = "v0.1.0-hotfix-1";
+        }
       );
     in
     mkCheck "flake.2.6" (builtins.attrNames variant.packages.${hostSystem}) [
@@ -473,18 +479,20 @@ in
     ];
 
   # INVENTORY: flake.2.7
-  "flake-2-7" = mkCheck "flake.2.7" (builtins.attrNames self.packages.${hostSystem}) [
-    "default"
-    "nix-settings-gui"
-    "nix-settings-gui-binary"
-    "nix-settings-gui-minimal"
-    "nix-settings-gui-minimal-binary"
-  ];
+  "flake-2-7" =
+    mkCheck "flake.2.7" (builtins.attrNames variantWithHostBinary.packages.${hostSystem})
+      [
+        "default"
+        "nix-settings-gui"
+        "nix-settings-gui-binary"
+        "nix-settings-gui-minimal"
+        "nix-settings-gui-minimal-binary"
+      ];
 
   # INVENTORY: flake.2.8
   "flake-2-8" =
     let
-      binaryPackage = self.packages.${hostSystem}.nix-settings-gui-binary;
+      binaryPackage = variantWithHostBinary.packages.${hostSystem}.nix-settings-gui-binary;
       record = binaryInfo.releases.${binaryInfo.latest}.packages."nix-settings-gui";
     in
     mkCheck "flake.2.8"
@@ -531,13 +539,13 @@ in
   "flake-3-3" =
     let
       app = self.apps.${hostSystem}.ci;
-      text = builtins.readFile app.program;
     in
     mkCheckWith "flake.3.3"
       {
         storePath = lib.hasPrefix "/nix/store/" app.program;
         ciBinary = lib.hasSuffix "/bin/ci" app.program;
-        forwardsArguments = lib.hasInfix "exec nix flake check" text && lib.hasInfix "\"$@\"" text;
+        forwardsArguments =
+          lib.hasInfix "exec nix flake check" flakeText && lib.hasInfix "\"$@\"" flakeText;
       }
       {
         storePath = true;
@@ -545,6 +553,8 @@ in
         forwardsArguments = true;
       }
       ''
+        grep -q "exec nix flake check" ${app.program}
+        grep -q '"$@"' ${app.program}
         ${app.program} --help > ci-help.txt
         grep -q "flake check" ci-help.txt
       '';
@@ -684,9 +694,7 @@ in
   # INVENTORY: flake.16.1
   "flake-16-1" =
     let
-      variant = variantWithBinary "nsg-binary-foreign-system-binary" (
-        binaryInfo // { system = "aarch64-linux"; }
-      );
+      variant = variantWithBinary (binaryInfo // { system = foreignSystem; });
     in
     mkCheck "flake.16.1"
       {
@@ -744,7 +752,7 @@ in
   # INVENTORY: flake.16.7
   "flake-16-7" =
     let
-      binaryPackage = self.packages.${hostSystem}.nix-settings-gui-binary;
+      binaryPackage = variantWithHostBinary.packages.${hostSystem}.nix-settings-gui-binary;
       provenance = map (
         entry: if builtins.isString entry then entry else entry.shortName or entry
       ) binaryPackage.meta.sourceProvenance;
