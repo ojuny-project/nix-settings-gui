@@ -1,3 +1,4 @@
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use serde::Deserialize;
@@ -82,6 +83,12 @@ fn eval_command(script: &std::path::Path, apply: &str, envs: &[(&str, &str)]) ->
     command.arg(script).arg("--apply").arg(apply);
     for (name, value) in envs {
         command.env(name, value);
+    }
+    // QEMU user-mode cannot propagate exec failures through glibc posix_spawn.
+    // A no-op pre_exec hook forces the fork/exec path so a missing nix binary
+    // returns the spawn error instead of a false empty eval failure.
+    unsafe {
+        command.pre_exec(|| Ok(()));
     }
     command
 }

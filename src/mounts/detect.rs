@@ -468,7 +468,10 @@ pub fn has_filesystem(path: &str) -> bool {
         .args(["-no", "FSTYPE", path])
         .output()
     {
-        Ok(output) => !String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+        Ok(output) if output.status.success() => {
+            !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+        }
+        Ok(_) => true,
         Err(_) => true,
     }
 }
