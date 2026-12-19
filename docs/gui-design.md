@@ -345,12 +345,14 @@ Grid controls (`grid-configuration`) render a card canvas plus a side details
 pane. Cards can be added through a searchable picker, dragged, resized, enabled,
 and edited field by field. With the `ojuny-widgets` feature, weather, dashboard,
 and control center paths use the DMS catalog, default sizes, and quick-tile
-grouping. Without the feature, the generic profile reads `gridRegistry` for the
-picker, defaults every unknown id to 1x1, and leaves unknown fields intact.
-`gridEnabled` adds an enable switch for generic grids. "Reset sizes", "Reset card
-size", and "Clear all" are available in both modes. The number of grid columns
-remains fixed by the `gridColumns` directive; column and row counts are not
-stored inside the card collection.
+grouping. The control center profile also reads and writes the per-tile `page`
+field and shows Prev, Next, Add page and Page N of M controls; each page packs
+its own col/row space. Without the feature, the generic profile reads
+`gridRegistry` for the picker, defaults every unknown id to 1x1, and leaves
+unknown fields intact. `gridEnabled` adds an enable switch for generic grids.
+"Reset sizes", "Reset card size", and "Clear all" are available in both modes.
+The number of grid columns remains fixed by the `gridColumns` directive; column
+and row counts are not stored inside the card collection.
 
 ## 7. Settings submenu
 

@@ -346,7 +346,11 @@ pub(crate) fn grid_add_tile(state: &Rc<GridLayoutState>, id: &str) {
             .collect();
         grid_first_fit(&taken, profile.columns, w, h)
     };
-    let value = grid_scaffold_value(profile.clone(), id, order, cell);
+    let page = state.active_page.get();
+    let mut value = grid_scaffold_value(profile.clone(), id, order, cell);
+    if page > 0 {
+        value = value.replacen("{ ", &format!("{{ page = {page}; "), 1);
+    }
     let mut tile = make_grid_tile(id, &value, profile, &state.ctx);
     if grid_tile_is_quick_tiles(&tile) {
         super::grid::grid_ensure_group_id(&mut tile);
@@ -402,6 +406,10 @@ pub(crate) fn grid_add_member(state: &Rc<GridLayoutState>, parent_index: usize, 
         format!("w = {}; h = {};", w, h),
         "small = true;".to_string(),
     ];
+    let page = state.active_page.get();
+    if page > 0 {
+        parts.push(format!("page = {page};"));
+    }
     for (name, value) in card_defaults(profile.surface, id) {
         parts.push(format!("{} = {};", attr_key(name), value));
     }

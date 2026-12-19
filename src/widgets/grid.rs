@@ -50,6 +50,8 @@ pub(crate) struct GridTile {
     pub(crate) externals: Vec<GridField>,
     pub(crate) tile: gtk::ToggleButton,
     pub(crate) label: gtk::Label,
+    pub(crate) page: i64,
+    pub(crate) orig_page: i64,
     pub(crate) overlay: gtk::Overlay,
     pub(crate) right_strip: gtk::Box,
     pub(crate) bottom_strip: gtk::Box,
@@ -106,6 +108,8 @@ pub(crate) const CC_GRID_REGISTRY: &[&str] = &[
     "runningApps",
     "quickTiles",
     "plugin_dankKDEConnect",
+    "screenshot",
+    "airplaneMode",
 ];
 #[cfg(feature = "ojuny-widgets")]
 pub(crate) const DASH_GRID_REGISTRY: &[&str] = &[
@@ -198,6 +202,8 @@ pub(crate) struct GridLayoutState {
     pub(crate) extras: Vec<(Record, Editor)>,
     pub(crate) on_change: ChangeHook,
     pub(crate) ctx: BuildContext,
+    pub(crate) active_page: Rc<Cell<i64>>,
+    pub(crate) page_label: gtk::Label,
     pub(crate) canvas: gtk::Grid,
     pub(crate) drop_preview: gtk::Box,
     pub(crate) details: gtk::Box,
@@ -251,6 +257,10 @@ pub(crate) fn build_grid_configuration(record: &Record, ctx: &BuildContext) -> E
     drop_preview.add_css_class("grid-drop-preview");
     drop_preview.set_can_target(false);
     drop_preview.set_visible(false);
+    let page_label = gtk::Label::builder()
+        .label("Page 1 of 1")
+        .css_classes(["dim-label"])
+        .build();
     let details = gtk::Box::new(gtk::Orientation::Vertical, 8);
     details.set_hexpand(true);
     let adder_slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -307,13 +317,15 @@ pub(crate) fn build_grid_configuration(record: &Record, ctx: &BuildContext) -> E
     }
 
     let state = Rc::new(GridLayoutState {
-        profile,
+        profile: profile.clone(),
         tiles: Rc::new(RefCell::new(built)),
         orig_ids,
         selected: Rc::new(RefCell::new(None)),
         extras,
         on_change: on_change.clone(),
         ctx: ctx.clone(),
+        active_page: Rc::new(Cell::new(0)),
+        page_label,
         canvas: canvas.clone(),
         drop_preview: drop_preview.clone(),
         details: details.clone(),
@@ -360,6 +372,27 @@ pub(crate) fn build_grid_configuration(record: &Record, ctx: &BuildContext) -> E
         }
         toolbar.append(&reset);
         toolbar.append(&clear);
+        if profile.surface == GridSurface::ControlCenter {
+            let prev = gtk::Button::with_label("Prev");
+            let next = gtk::Button::with_label("Next");
+            let add_page = gtk::Button::with_label("Add page");
+            {
+                let state = state.clone();
+                prev.connect_clicked(move |_| grid_switch_page(&state, -1));
+            }
+            {
+                let state = state.clone();
+                next.connect_clicked(move |_| grid_switch_page(&state, 1));
+            }
+            {
+                let state = state.clone();
+                add_page.connect_clicked(move |_| grid_add_page(&state));
+            }
+            toolbar.append(&prev);
+            toolbar.append(&state.page_label);
+            toolbar.append(&next);
+            toolbar.append(&add_page);
+        }
         root.insert_child_after(&toolbar, Some(&canvas));
     }
     {
@@ -817,6 +850,7 @@ pub(crate) fn make_grid_tile(
     };
     let mut order = GRID_DEFAULT_ORDER;
     let mut enabled_value = true;
+    let mut page = 0;
     let locked = cfg!(feature = "ojuny-widgets")
         && profile.surface == GridSurface::ControlCenter
         && id == "edit";
@@ -838,6 +872,7 @@ pub(crate) fn make_grid_tile(
             "row" => cell.row = text.parse().unwrap_or(0),
             "w" => cell.w = text.parse().unwrap_or(1),
             "h" => cell.h = text.parse().unwrap_or(1),
+            "page" => page = text.parse().unwrap_or(0),
             "_order" => order = text.parse().unwrap_or(GRID_DEFAULT_ORDER),
             "enabled" if profile.has_enabled => enabled_value = text == "true",
             "footer" | "footerEnd" | "footerW" | "footerFill"
@@ -987,6 +1022,8 @@ pub(crate) fn make_grid_tile(
         externals,
         tile: button,
         label,
+        page,
+        orig_page: page,
         overlay,
         right_strip,
         bottom_strip,
@@ -1059,9 +1096,10 @@ fn grid_repack_inputs(
     pinned: bool,
 ) -> RepackInputs {
     let tiles = state.tiles.borrow();
+    let active_page = state.active_page.get();
     let pinned_cells = pinned.then(|| state.pinned.borrow().clone());
     let indices: Vec<usize> = (0..tiles.len())
-        .filter(|&i| !tiles[i].locked && !grid_tile_is_grouped(&tiles, i))
+        .filter(|&i| tiles[i].page == active_page && !tiles[i].locked && !grid_tile_is_grouped(&tiles, i))
         .collect();
     let mut order = indices.clone();
     order.sort_by_key(|&i| (tiles[i].order, i));
@@ -1096,11 +1134,33 @@ fn grid_repack_inputs(
     (indices, order_local, inputs)
 }
 
-fn grid_apply_cells(state: &Rc<GridLayoutState>, indices: &[usize], cells: &[CellRect]) {
+pub(crate) fn grid_apply_cells(state: &Rc<GridLayoutState>, indices: &[usize], cells: &[CellRect]) {
     let mut tiles = state.tiles.borrow_mut();
     for (position, &index) in indices.iter().enumerate() {
         tiles[index].cell = cells[position];
     }
+}
+
+pub(crate) fn grid_switch_page(state: &Rc<GridLayoutState>, delta: i64) {
+    let current = state.active_page.get();
+    let max = state.tiles.borrow().iter().map(|tile| tile.page).max().unwrap_or(0);
+    let next = (current + delta).clamp(0, max);
+    if next == current {
+        return;
+    }
+    state.active_page.set(next);
+    *state.selected.borrow_mut() = None;
+    grid_repack(state, None, false);
+    grid_reattach(state);
+    grid_refresh_details(state);
+}
+
+pub(crate) fn grid_add_page(state: &Rc<GridLayoutState>) {
+    let max = state.tiles.borrow().iter().map(|tile| tile.page).max().unwrap_or(0);
+    state.active_page.set(max + 1);
+    *state.selected.borrow_mut() = None;
+    grid_reattach(state);
+    grid_refresh_details(state);
 }
 
 pub(crate) fn grid_repack(
@@ -1291,10 +1351,13 @@ pub(crate) fn grid_reattach(state: &Rc<GridLayoutState>) {
     }
     let mut rows = 1i64;
     let mut visible = 0;
+    let active_page = state.active_page.get();
     {
         let tiles = state.tiles.borrow();
+        let page_count = tiles.iter().map(|tile| tile.page).max().unwrap_or(0).max(active_page) + 1;
+        state.page_label.set_text(&format!("Page {} of {}", active_page + 1, page_count));
         for (index, tile) in tiles.iter().enumerate() {
-            if tile.locked || grid_tile_is_grouped(&tiles, index) {
+            if tile.page != active_page || tile.locked || grid_tile_is_grouped(&tiles, index) {
                 continue;
             }
             visible += 1;
@@ -1461,7 +1524,7 @@ pub(crate) fn grid_update_strips(state: &Rc<GridLayoutState>) {
 }
 pub(crate) fn grid_tile_nix(tile: &GridTile, profile: GridProfile, positioned: bool) -> String {
     let tile_surface = profile.surface;
-    let fields: Vec<(String, String)> = tile
+    let mut fields: Vec<(String, String)> = tile
         .fields
         .iter()
         .filter_map(|field| {
@@ -1475,6 +1538,9 @@ pub(crate) fn grid_tile_nix(tile: &GridTile, profile: GridProfile, positioned: b
             Some((name, value))
         })
         .collect();
+    if tile.page > 0 {
+        fields.push(("page".to_string(), tile.page.to_string()));
+    }
     let enabled = if tile.locked {
         Some(false)
     } else if profile.has_enabled {
@@ -1500,6 +1566,7 @@ pub(crate) fn grid_unchanged(state: &GridLayoutState) -> bool {
                 && !tile.added
                 && tile.order == tile.orig_order
                 && tile.cell == tile.orig
+                && tile.page == tile.orig_page
                 && tile.enabled.as_ref().map(|switch| switch.is_active()) == tile.orig_enabled
                 && tile
                     .fields
@@ -1888,6 +1955,15 @@ mod tests {
 
     #[cfg(feature = "ojuny-widgets")]
     #[test]
+    fn control_center_registry_has_new_tiles() {
+        let profile = GridProfile::for_path("programs.ojuny.dux.controlCenterWidgets").unwrap();
+        for id in ["screenshot", "airplaneMode", "audioOutput", "audioInput"] {
+            assert!(profile.registry.iter().any(|entry| entry == id), "missing {id}");
+        }
+    }
+
+    #[cfg(feature = "ojuny-widgets")]
+    #[test]
     // INVENTORY: grid.4.8
     fn only_relatable_ids_can_group() {
         assert!(grid_id_can_group("clock"));
@@ -1913,6 +1989,29 @@ mod tests {
             panic!("grid editor expected");
         };
         state
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn control_center_pages_preserve_and_emit_page_field() {
+        if gtk::init().is_err() {
+            eprintln!("skipping grid runtime check: no display");
+            return;
+        }
+        let record = grid_record(
+            "controlCenterWidgets",
+            "{ user = { enabled = true; _order = 10; col = 0; row = 0; w = 1; h = 1; }; screenshot = { enabled = true; _order = 20; page = 1; col = 0; row = 0; w = 2; h = 1; }; }",
+        );
+        let state = grid_state(&record);
+        assert_eq!(state.tiles.borrow()[1].page, 1);
+        let nix = grid_nix(&state);
+        assert!(nix.contains("page = 1;"), "{nix}");
+        grid_switch_page(&state, 1);
+        assert_eq!(state.active_page.get(), 1);
+        grid_add_page(&state);
+        assert_eq!(state.active_page.get(), 2);
+        grid_add_tile(&state, "airplaneMode");
+        assert_eq!(state.tiles.borrow().last().unwrap().page, 2);
     }
 
     #[test]

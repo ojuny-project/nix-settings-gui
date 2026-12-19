@@ -51,6 +51,7 @@ fn control_center_size(id: &str) -> CardSize {
         | "builtin_tailscale"
         | "builtin_display_profiles" => size(4, 1),
         "nightMode" | "darkMode" | "doNotDisturb" | "idleInhibitor" | "colorPicker" => size(2, 1),
+        "screenshot" | "airplaneMode" => size(2, 1),
         _ => size(4, 1),
     }
 }
@@ -216,6 +217,8 @@ pub(crate) fn widget_icon(id: &str) -> &'static str {
         "nightMode" => "night-light-symbolic",
         "darkMode" => "weather-clear-night-symbolic",
         "colorPicker" => "color-select-symbolic",
+        "airplaneMode" => "airplane-mode-symbolic",
+        "screenshot" => "camera-photo-symbolic",
         "runningApps" => "view-app-grid-symbolic",
         "quickTiles" => "view-grid-symbolic",
         "systemTray" | "tray" => "emblem-system-symbolic",
@@ -264,8 +267,10 @@ pub(crate) fn widget_description(id: &str) -> &'static str {
         "power" => "Power menu",
         "brightnessSlider" => "Display brightness",
         "volumeSlider" => "Audio volume",
-        "audioOutput" => "Output device",
-        "audioInput" => "Input device",
+        "audioOutput" => "Output device volume and channel balance",
+        "audioInput" => "Input device volume",
+        "airplaneMode" => "Airplane mode",
+        "screenshot" => "Screenshot capture",
         "wifi" => "Network connection",
         "bluetooth" => "Bluetooth devices",
         "diskUsage" => "Filesystem usage",
@@ -322,6 +327,32 @@ mod tests {
         assert_eq!(card_size(GridSurface::ControlCenter, "settings").w, 1);
         assert_eq!(card_size(GridSurface::ControlCenter, "settings").h, 1);
         assert_eq!(card_size(GridSurface::ControlCenter, "user").w, 5);
+    }
+
+    #[test]
+    fn control_center_new_tiles_are_two_wide() {
+        assert_eq!(
+            (
+                card_size(GridSurface::ControlCenter, "screenshot").w,
+                card_size(GridSurface::ControlCenter, "screenshot").h
+            ),
+            (2, 1)
+        );
+        assert_eq!(
+            (
+                card_size(GridSurface::ControlCenter, "airplaneMode").w,
+                card_size(GridSurface::ControlCenter, "airplaneMode").h
+            ),
+            (2, 1)
+        );
+        assert!(widget_description("screenshot").contains("Screenshot"));
+        assert!(widget_description("airplaneMode").contains("Airplane"));
+    }
+
+    #[test]
+    fn audio_widgets_have_no_balance_field() {
+        assert!(card_defaults(GridSurface::ControlCenter, "audioOutput").is_empty());
+        assert!(card_defaults(GridSurface::ControlCenter, "audioInput").is_empty());
     }
 
     #[test]

@@ -37,6 +37,8 @@ pub(crate) const WIDGET_NAMES: &[(&str, &str)] = &[
     ("center", "Center"),
     ("right", "Right"),
     ("wifi", "Wi-Fi"),
+    ("airplaneMode", "Airplane mode"),
+    ("screenshot", "Screenshot"),
     ("builtin_vpn", "Built-in VPN"),
     ("builtinVpn", "Built-in VPN"),
     ("quickTiles", "Quick tiles"),
