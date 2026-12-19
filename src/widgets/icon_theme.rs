@@ -24,7 +24,14 @@ fn icon_theme_for(theme: &ThemeRoot) -> gtk::IconTheme {
     if let Some(display) = gtk::gdk::Display::default() {
         icon_theme.set_display(Some(&display));
     }
-    icon_theme.set_search_path(&[theme.parent.as_path()]);
+    let mut paths = vec![theme.parent.clone()];
+    for root in theme_catalog::roots() {
+        if !paths.contains(&root.parent) {
+            paths.push(root.parent);
+        }
+    }
+    let search: Vec<&std::path::Path> = paths.iter().map(|path| path.as_path()).collect();
+    icon_theme.set_search_path(&search);
     icon_theme.set_theme_name(Some(&theme.name));
     icon_theme
 }
@@ -153,13 +160,22 @@ pub(crate) fn build_icon_theme(
         let package = entry.package.to_string();
         let previews = entry.previews;
         let thumbnail_previews = entry.previews;
+        let thumbnail_theme = theme.clone();
         items.push(style_choice::entry(
             label.clone(),
             entry.value,
             Some(entry.package),
             installed,
             entry.variant,
-            Rc::new(move || style_catalog::preview_widget(thumbnail_previews, 120, 40)),
+            Rc::new(move || {
+                if !thumbnail_previews.is_empty() {
+                    return style_catalog::preview_widget(thumbnail_previews, 120, 40);
+                }
+                match &thumbnail_theme {
+                    Some(theme) => icon_grid(theme, 24, 5),
+                    None => style_choice::placeholder("No preview available", 120, 40),
+                }
+            }),
             Rc::new(move || preview(&label, &package, theme.clone(), installed, previews)),
         ));
     }

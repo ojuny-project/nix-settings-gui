@@ -9,6 +9,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Once;
 
+const CHOICE_MIN_HEIGHT: i32 = 300;
+
 #[derive(Clone)]
 pub(crate) struct PackageBinding {
     pub record: Record,
@@ -312,7 +314,7 @@ pub(crate) fn build(
         .child(&list)
         .build();
     let left = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    left.set_size_request(1, 1);
+    left.set_size_request(-1, CHOICE_MIN_HEIGHT);
     left.set_hexpand(true);
     left.append(&scrolled);
 

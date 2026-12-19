@@ -470,6 +470,20 @@
       ]
     },
     {
+      "label": "Dux Icons",
+      "value": "dux-icons",
+      "package": "pkgs.dux-icons-theme",
+      "variant": "dark",
+      "previews": []
+    },
+    {
+      "label": "Dux Icons",
+      "value": "dux-icons",
+      "package": "pkgs.dux-icons-theme",
+      "variant": "light",
+      "previews": []
+    },
+    {
       "label": "Arc",
       "value": "Arc",
       "package": "pkgs.arc-icon-theme",

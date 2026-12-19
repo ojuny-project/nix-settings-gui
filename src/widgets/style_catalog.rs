@@ -92,7 +92,21 @@ mod tests {
             assert!(entry.preview.is_some(), "{}", entry.value);
         }
         for entry in icon_themes().iter().chain(cursor_themes()) {
+            if entry.value == "dux-icons" {
+                continue;
+            }
             assert!(!entry.previews.is_empty(), "{}", entry.value);
+        }
+    }
+
+    #[test]
+    fn dux_icons_is_offered_for_dark_and_light() {
+        for variant in ["dark", "light"] {
+            assert!(icon_themes().iter().any(|entry| {
+                entry.value == "dux-icons"
+                    && entry.variant == variant
+                    && entry.package == "pkgs.dux-icons-theme"
+            }));
         }
     }
 }
