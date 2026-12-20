@@ -403,6 +403,9 @@ mod tests {
     #[test]
     // INVENTORY: refs.7.8
     fn kills_a_command_that_exceeds_the_deadline() {
+        let _guard = crate::TEST_PATH_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut command = shell();
         command.args(["-c", "sleep 5"]);
         let error = run_with_timeout(

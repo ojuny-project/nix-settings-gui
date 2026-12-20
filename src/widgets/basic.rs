@@ -935,6 +935,20 @@ mod tests {
         }
     }
 
+    fn pump_until(milliseconds: u64, mut ready: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
+        let context = gtk::glib::MainContext::default();
+        while std::time::Instant::now() < deadline {
+            while context.pending() {
+                context.iteration(false);
+            }
+            if ready() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     fn pump_for(milliseconds: u64) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
         let context = gtk::glib::MainContext::default();
@@ -1057,7 +1071,7 @@ mod tests {
         let (field, list) = package_search_controls(&button);
         field.set_text("ab");
         field.emit_by_name::<()>("search-changed", &[]);
-        pump_for(400);
+        pump_until(5000, || child_count(&list) == 50);
         assert_eq!(child_count(&list), 50);
     }
 
