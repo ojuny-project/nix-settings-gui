@@ -508,7 +508,8 @@ fn make_output_row(scan: &OutputScan, ctx: &BuildContext, disabled: &DisabledSet
     let x = number_spin(get("xPos"), 0.0, -16384.0, 16384.0, 1.0, 0);
     let y = number_spin(get("yPos"), 0.0, -16384.0, 16384.0, 1.0, 0);
     let scale = number_spin(get("scale"), 1.0, 0.01, 16.0, 0.05, 2);
-    let rr = build_transform(get("transform"));
+    let transform = get("transform");
+    let rr = build_transform(if transform.is_empty() { "\"normal\"" } else { transform });
 
     let mut features = Vec::new();
     let mut passthrough = Vec::new();
@@ -1414,7 +1415,7 @@ mod tests {
             rows[1].width.set_value(1280.0);
         }
         let nix = monitors_nix(&rows.borrow());
-        assert!(nix.contains("DP-1 = { width = 1920;"), "{nix}");
+        assert!(nix.contains("\"DP-1\" = { width = 1920;"), "{nix}");
         assert!(!nix.contains("width = 1280;"), "{nix}");
 
         {
