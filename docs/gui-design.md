@@ -269,12 +269,13 @@ Defaults are shown without being written until changed; plugins with custom QML
 keep their existing configuration fields.
 
 The monitors canvas shows each monitor's name inside its rectangle and has an
-`Identify` action that overlays every output name on its monitor for 10 seconds.
-The overlay labels are non-interactive, so clicks and drags still reach the
-canvas. The generic `layout` control stays a dropdown but adds an animated 16x9
-monitor preview of fake empty windows for the selected layout. The generic
-`bar-presets` control stays a dropdown and adds a 16x9 line-art monitor preview
-for every bar preset, with a question mark for `custom`.
+`Identify` action that opens a temporary fullscreen, click-through window on
+each physical monitor showing that monitor's name centered for 10 seconds. The
+internal layout canvas is untouched. The generic `layout` control stays a
+dropdown and adds an animated 16x9 monitor preview that keeps adding fake
+windows to demonstrate the selected layout. The generic `bar-presets` control
+stays a dropdown and adds a 16x9 line-art monitor preview for every bar preset,
+with a question mark for `custom`.
 
 The `users` control edits the whole `users.users` set as one expander per
 account. It shows description, password hash, extra groups, UID, shell, SSH

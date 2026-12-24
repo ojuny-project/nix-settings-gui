@@ -755,6 +755,116 @@ pub(crate) fn connect_monitor_row(row: &MonitorRow, update: &Rc<dyn Fn()>) {
     }
 }
 
+fn identify_label_for(
+    connector: Option<&str>,
+    configured: Option<&str>,
+    model: Option<&str>,
+    index: usize,
+) -> String {
+    for candidate in [connector, configured, model] {
+        if let Some(value) = candidate.map(str::trim).filter(|value| !value.is_empty()) {
+            return value.to_string();
+        }
+    }
+    format!("Monitor {}", index + 1)
+}
+
+fn configured_name_for_monitor(
+    rows: &[MonitorRow],
+    monitor: &gtk::gdk::Monitor,
+    index: usize,
+) -> Option<String> {
+    let geometry = monitor.geometry();
+    let mut closest: Option<(f64, String)> = None;
+    for row in rows {
+        let name = row.name.text().trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let (x, y, _, _, _, _) = row_footprint(row);
+        let distance = (x - geometry.x() as f64).abs() + (y - geometry.y() as f64).abs();
+        if closest.as_ref().map_or(true, |(best, _)| distance < *best) {
+            closest = Some((distance, name));
+        }
+    }
+    if let Some((distance, name)) = closest {
+        if distance <= 2.0 {
+            return Some(name);
+        }
+    }
+    rows.get(index)
+        .map(|row| row.name.text().trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
+fn draw_identify_screen(cr: &gtk::cairo::Context, width: f64, height: f64, name: &str) {
+    cr.set_source_rgb(0.025, 0.025, 0.035);
+    cr.paint().ok();
+    let mut size = (height * 0.18).clamp(48.0, 360.0);
+    cr.set_font_size(size);
+    if let Ok(extents) = cr.text_extents(name) {
+        if extents.width() > width * 0.8 {
+            size *= width * 0.8 / extents.width();
+        }
+    }
+    cr.set_font_size(size);
+    if let Ok(extents) = cr.text_extents(name) {
+        if extents.height() > height * 0.35 {
+            size *= height * 0.35 / extents.height();
+        }
+    }
+    cr.set_font_size(size);
+    cr.set_source_rgb(0.96, 0.96, 0.98);
+    if let Ok(extents) = cr.text_extents(name) {
+        let x = (width - extents.width()) / 2.0 - extents.x_bearing();
+        let y = (height - extents.height()) / 2.0 - extents.y_bearing();
+        cr.move_to(x, y);
+        let _ = cr.show_text(name);
+    }
+}
+
+fn show_monitor_identify(rows: &[MonitorRow], windows: &Rc<RefCell<Vec<gtk::Window>>>) {
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    let monitors = display.monitors();
+    let count = monitors.n_items();
+    for index in 0..count {
+        let Some(monitor) = monitors.item(index).and_downcast::<gtk::gdk::Monitor>() else {
+            continue;
+        };
+        let connector = monitor.connector().map(|value| value.to_string());
+        let model = monitor.model().map(|value| value.to_string());
+        let configured = configured_name_for_monitor(rows, &monitor, index as usize);
+        let name = identify_label_for(
+            connector.as_deref(),
+            configured.as_deref(),
+            model.as_deref(),
+            index as usize,
+        );
+        let window = gtk::Window::builder()
+            .title(format!("Identify {name}"))
+            .decorated(false)
+            .resizable(false)
+            .can_focus(false)
+            .build();
+        let area = gtk::DrawingArea::new();
+        let draw_name = name.clone();
+        area.set_draw_func(move |_, cr, width, height| {
+            draw_identify_screen(cr, width as f64, height as f64, &draw_name);
+        });
+        window.set_child(Some(&area));
+        gtk::prelude::WidgetExt::realize(&window);
+        if let Some(surface) = window.surface() {
+            let empty = gtk::cairo::Region::create();
+            surface.set_input_region(&empty);
+        }
+        window.fullscreen_on_monitor(&monitor);
+        window.present();
+        windows.borrow_mut().push(window);
+    }
+}
+
 pub(crate) fn build_monitors(record: &Record) -> Editor {
     let mut ctx = BuildContext::default();
     ctx.base = Path::new(&record.file)
@@ -858,16 +968,7 @@ pub(crate) fn build_monitors(record: &Record) -> Editor {
             }
         }
     });
-    let identify_layer = gtk::Fixed::new();
-    identify_layer.set_halign(gtk::Align::Fill);
-    identify_layer.set_valign(gtk::Align::Fill);
-    identify_layer.set_hexpand(true);
-    identify_layer.set_vexpand(true);
-    identify_layer.set_can_target(false);
-    let canvas_overlay = gtk::Overlay::new();
-    canvas_overlay.set_child(Some(&canvas));
-    canvas_overlay.add_overlay(&identify_layer);
-    root.append(&canvas_overlay);
+    root.append(&canvas);
 
     let mc = MonitorCanvas {
         canvas: canvas.clone(),
@@ -930,7 +1031,9 @@ pub(crate) fn build_monitors(record: &Record) -> Editor {
         move |spin| snap_tolerance.set(spin.value())
     });
     let identify = gtk::Button::with_label("Identify");
-    identify.set_tooltip_text(Some("Show each monitor's name on it for 10 seconds"));
+    identify.set_tooltip_text(Some(
+        "Show each monitor's name on the physical display for 10 seconds",
+    ));
     let recenter = gtk::Button::with_label("Re-center view");
     let recenter_monitor = gtk::Button::with_label("Re-center monitor");
     let remove = gtk::Button::with_label("Remove monitor");
@@ -946,58 +1049,24 @@ pub(crate) fn build_monitors(record: &Record) -> Editor {
     root.append(&actions);
     {
         let rows = rows.clone();
-        let view = view.clone();
-        let identify_layer = identify_layer.clone();
-        let identify_labels: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
-        let identify_timer: Rc<RefCell<Option<glib::SourceId>>> =
-            Rc::new(RefCell::new(None));
+        let identify_windows: Rc<RefCell<Vec<gtk::Window>>> = Rc::new(RefCell::new(Vec::new()));
+        let identify_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         identify.connect_clicked(move |_| {
-            for label in identify_labels.borrow_mut().drain(..) {
-                identify_layer.remove(&label);
+            for window in identify_windows.borrow_mut().drain(..) {
+                window.destroy();
             }
             if let Some(id) = identify_timer.borrow_mut().take() {
                 id.remove();
             }
-            let rows = rows.borrow();
-            let v = view.get();
-            for row in rows.iter() {
-                let name = row.name.text().trim().to_string();
-                if name.is_empty() {
-                    continue;
-                }
-                let (x, y, w, h, _, _) = row_footprint(row);
-                let (px, py, pw, ph) = v.rect_on_screen(x, y, w, h);
-                let label = gtk::Label::builder()
-                    .label(&name)
-                    .xalign(0.5)
-                    .yalign(0.5)
-                    .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .max_width_chars(16)
-                    .css_classes(["title-3", "osd"])
-                    .build();
-                label.set_size_request(
-                    pw.max(1.0).round() as i32,
-                    ph.max(1.0).round() as i32,
-                );
-                label.set_halign(gtk::Align::Start);
-                label.set_valign(gtk::Align::Start);
-                label.set_can_target(false);
-                identify_layer.put(&label, px, py);
-                identify_labels.borrow_mut().push(label.upcast());
-            }
-            drop(rows);
-            let labels = identify_labels.clone();
-            let layer = identify_layer.clone();
+            show_monitor_identify(&rows.borrow(), &identify_windows);
+            let windows = identify_windows.clone();
             let timer = identify_timer.clone();
-            let id = glib::timeout_add_local_once(
-                Duration::from_secs(IDENTIFY_SECONDS),
-                move || {
-                    for label in labels.borrow_mut().drain(..) {
-                        layer.remove(&label);
-                    }
-                    timer.borrow_mut().take();
-                },
-            );
+            let id = glib::timeout_add_local_once(Duration::from_secs(IDENTIFY_SECONDS), move || {
+                for window in windows.borrow_mut().drain(..) {
+                    window.destroy();
+                }
+                timer.borrow_mut().take();
+            });
             *identify_timer.borrow_mut() = Some(id);
         });
     }
@@ -1315,8 +1384,8 @@ pub(crate) fn monitor_scaffold(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_monitors, monitor_scaffold, monitors_nix, output_scan, refresh_literal, scene_bounds,
-        Editor, IDENTIFY_SECONDS,
+        build_monitors, identify_label_for, monitor_scaffold, monitors_nix, output_scan,
+        refresh_literal, scene_bounds, Editor, IDENTIFY_SECONDS,
     };
     use crate::model::Record;
     use gtk::prelude::*;
@@ -1335,47 +1404,21 @@ mod tests {
         assert_eq!(IDENTIFY_SECONDS, 10);
     }
 
-    fn collect_labels(widget: &gtk::Widget, out: &mut Vec<(gtk::Label, String)>) {
-        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
-            let text = label.text().to_string();
-            if !text.is_empty() {
-                out.push((label.clone(), text));
-            }
-        }
-        let mut child = widget.first_child();
-        while let Some(current) = child {
-            collect_labels(&current, out);
-            child = current.next_sibling();
-        }
-    }
-
     #[test]
-    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
-    fn identify_shows_names_on_each_monitor_without_capturing_clicks() {
-        if gtk::init().is_err() {
-            eprintln!("skipping identify check: no display");
-            return;
-        }
-        let value = r#"{
-          "eDP-1" = { width = 1920; height = 1080; refresh = 60; xPos = 0; yPos = 0; scale = 1.0; };
-          "HDMI-A-1" = { width = 2560; height = 1440; refresh = 144; xPos = 1920; yPos = 0; scale = 1.0; };
-        }"#;
-        let editor = build_monitors(&record(value));
-        let Editor::Monitors { root, .. } = editor else {
-            panic!("monitors editor expected");
-        };
-        let root_widget: gtk::Widget = root.clone().upcast();
-        let button = find_button(&root_widget, "Identify").expect("identify button");
-        button.emit_by_name::<()>("clicked", &[]);
-        let mut labels = Vec::new();
-        collect_labels(&root_widget, &mut labels);
-        for name in ["eDP-1", "HDMI-A-1"] {
-            let (label, _) = labels
-                .iter()
-                .find(|(_, text)| text == name)
-                .unwrap_or_else(|| panic!("missing identify label for {name}"));
-            assert!(!label.can_target(), "identify label must pass clicks through");
-        }
+    fn identify_label_prefers_the_physical_connector_name() {
+        assert_eq!(
+            identify_label_for(Some("DP-1"), Some("HDMI-A-1"), Some("Panel"), 0),
+            "DP-1"
+        );
+        assert_eq!(
+            identify_label_for(None, Some("HDMI-A-1"), Some("Panel"), 1),
+            "HDMI-A-1"
+        );
+        assert_eq!(
+            identify_label_for(None, None, Some("Panel"), 2),
+            "Panel"
+        );
+        assert_eq!(identify_label_for(None, None, None, 2), "Monitor 3");
     }
 
     #[test]
