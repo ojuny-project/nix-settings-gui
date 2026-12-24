@@ -28,8 +28,15 @@ pub(crate) struct LayoutFrame {
     pub(crate) bars: Vec<LayoutRect>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ItemKey {
+    Window(usize),
+    Bar(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PreviewItem {
+    key: ItemKey,
     rect: LayoutRect,
     alpha: f64,
     bar: bool,
@@ -94,8 +101,12 @@ fn tile_windows(area: LayoutRect, count: usize, stack_on_left: bool) -> Vec<Layo
     };
     let master = rect(master_x, area.y, half, area.h);
     let stack = rect(stack_x, area.y, half, area.h);
-    let mut out = vec![master];
-    out.extend(split_rows(stack, count - 1));
+    let slots = split_rows(stack, count - 1);
+    let mut out = vec![area; count];
+    for id in 0..count - 1 {
+        out[id] = slots[count - 2 - id];
+    }
+    out[count - 1] = master;
     out
 }
 
@@ -108,11 +119,25 @@ fn center_tile_windows(area: LayoutRect, count: usize) -> Vec<LayoutRect> {
     let center = rect(area.x + side_w + GAP, area.y, center_w, area.h);
     let left = rect(area.x, area.y, side_w, area.h);
     let right = rect(area.x + side_w + GAP + center_w + GAP, area.y, side_w, area.h);
-    let left_count = (count - 1) / 2;
-    let right_count = count - 1 - left_count;
-    let mut out = vec![center];
-    out.extend(split_rows(left, left_count));
-    out.extend(split_rows(right, right_count));
+    let older = count - 1;
+    let left_count = older / 2;
+    let right_count = older - left_count;
+    let left_slots = split_rows(left, left_count);
+    let right_slots = split_rows(right, right_count);
+    let mut slots = Vec::with_capacity(older);
+    for index in 0..left_count.max(right_count) {
+        if let Some(slot) = left_slots.get(index) {
+            slots.push(*slot);
+        }
+        if let Some(slot) = right_slots.get(index) {
+            slots.push(*slot);
+        }
+    }
+    let mut out = vec![area; count];
+    for id in 0..older {
+        out[id] = slots[older - 1 - id];
+    }
+    out[count - 1] = center;
     out
 }
 
@@ -253,6 +278,7 @@ fn transpose_frame(frame: LayoutFrame) -> LayoutFrame {
 }
 
 fn monocle_frame(area: LayoutRect, count: usize) -> LayoutFrame {
+    let count = count.max(1);
     let bar_h = 0.07;
     let bar = rect(area.x, area.y, area.w, bar_h);
     let window = rect(
@@ -262,8 +288,8 @@ fn monocle_frame(area: LayoutRect, count: usize) -> LayoutFrame {
         area.h - bar_h - GAP,
     );
     LayoutFrame {
-        windows: vec![window],
-        bars: split_cols(bar, count.max(1)),
+        windows: vec![window; count],
+        bars: split_cols(bar, count),
     }
 }
 
@@ -285,9 +311,12 @@ fn deck_frame(area: LayoutRect, count: usize) -> LayoutFrame {
         stack_area.w,
         stack_area.h - bar_h - GAP,
     );
+    let stack_count = count - 1;
+    let mut windows = vec![stack_window; stack_count];
+    windows.push(master);
     LayoutFrame {
-        windows: vec![master, stack_window],
-        bars: split_cols(bar, count - 1),
+        windows,
+        bars: split_cols(bar, stack_count),
     }
 }
 
@@ -346,17 +375,26 @@ fn items_for(layout: &str, count: usize) -> Vec<PreviewItem> {
     let mut items: Vec<PreviewItem> = frame
         .windows
         .into_iter()
-        .map(|rect| PreviewItem {
+        .enumerate()
+        .map(|(index, rect)| PreviewItem {
+            key: ItemKey::Window(index),
             rect,
             alpha: 1.0,
             bar: false,
         })
         .collect();
-    items.extend(frame.bars.into_iter().map(|rect| PreviewItem {
-        rect,
-        alpha: 1.0,
-        bar: true,
-    }));
+    items.extend(
+        frame
+            .bars
+            .into_iter()
+            .enumerate()
+            .map(|(index, rect)| PreviewItem {
+                key: ItemKey::Bar(index),
+                rect,
+                alpha: 1.0,
+                bar: true,
+            }),
+    );
     items
 }
 
@@ -405,6 +443,7 @@ impl LayoutAnimator {
                     .iter()
                     .zip(self.to.iter())
                     .map(|(from, to)| PreviewItem {
+                        key: to.key,
                         rect: interpolate_rect(from.rect, to.rect, eased),
                         alpha: from.alpha + (to.alpha - from.alpha) * eased,
                         bar: to.bar,
@@ -416,31 +455,40 @@ impl LayoutAnimator {
     }
 
     fn start_transition(&mut self, from: Vec<PreviewItem>, to: Vec<PreviewItem>) {
-        let length = from.len().max(to.len());
-        let mut pair_from = Vec::with_capacity(length);
-        let mut pair_to = Vec::with_capacity(length);
-        for index in 0..length {
-            let old = from.get(index).copied();
-            let new = to.get(index).copied();
-            let from_item = match old {
+        let old: std::collections::HashMap<ItemKey, PreviewItem> =
+            from.iter().map(|item| (item.key, *item)).collect();
+        let target: std::collections::HashMap<ItemKey, PreviewItem> =
+            to.iter().map(|item| (item.key, *item)).collect();
+        let mut keys: Vec<ItemKey> = to.iter().map(|item| item.key).collect();
+        for item in &from {
+            if !target.contains_key(&item.key) {
+                keys.push(item.key);
+            }
+        }
+        let mut pair_from = Vec::with_capacity(keys.len());
+        let mut pair_to = Vec::with_capacity(keys.len());
+        for key in keys {
+            let old_item = old.get(&key).copied();
+            let new_item = target.get(&key).copied();
+            let from_item = match old_item {
                 Some(item) => item,
                 None => {
-                    let Some(target) = new else { continue };
+                    let Some(target) = new_item else { continue };
                     PreviewItem {
+                        key,
                         rect: shrink(target.rect, 0.86),
                         alpha: 0.0,
                         bar: target.bar,
                     }
                 }
             };
-            let to_item = match new {
+            let to_item = match new_item {
                 Some(item) => item,
                 None => {
-                    let Some(item) = old else { continue };
+                    let Some(item) = old_item else { continue };
                     PreviewItem {
-                        rect: item.rect,
                         alpha: 0.0,
-                        bar: item.bar,
+                        ..item
                     }
                 }
             };
@@ -780,22 +828,44 @@ mod tests {
     fn tile_right_tile_center_tile_and_vertical_versions_match_their_sides() {
         let tile = layout_frame("tile", 3).windows;
         assert_eq!(tile.len(), 3);
-        assert!(tile[0].x == 0.0 && tile[0].w < 0.5);
-        assert!(tile[1].x > 0.5 && tile[2].x > 0.5);
+        assert!(tile[2].x == 0.0 && tile[2].w < 0.5);
+        assert!(tile[0].x > 0.5 && tile[1].x > 0.5);
+        assert!(tile[1].y < tile[0].y);
 
         let right = layout_frame("right_tile", 3).windows;
-        assert!(right[0].x > 0.5);
-        assert!(right[1].x < 0.5 && right[2].x < 0.5);
+        assert!(right[2].x > 0.5);
+        assert!(right[0].x < 0.5 && right[1].x < 0.5);
+        assert!(right[1].y < right[0].y);
 
         let center = layout_frame("center_tile", 4).windows;
         assert_eq!(center.len(), 4);
-        assert!(center[0].x > 0.0 && center[0].x + center[0].w < 1.0);
-        assert!(center.iter().skip(1).any(|window| window.x < 0.25));
-        assert!(center.iter().skip(1).any(|window| window.x > 0.75));
+        assert!(center[3].x > 0.0 && center[3].x + center[3].w < 1.0);
+        assert!(center.iter().take(3).any(|window| window.x < 0.25));
+        assert!(center.iter().take(3).any(|window| window.x > 0.75));
 
         let vertical = layout_frame("vertical_tile", 3).windows;
-        assert!(vertical[0].y == 0.0 && vertical[0].h < 0.5);
-        assert!(vertical[1].y > 0.5 && vertical[2].y > 0.5);
+        assert!(vertical[2].y == 0.0 && vertical[2].h < 0.5);
+        assert!(vertical[0].y > 0.5 && vertical[1].y > 0.5);
+        assert!(vertical[1].x < vertical[0].x);
+    }
+
+    #[test]
+    fn master_stack_layouts_focus_the_new_window_and_push_others_down() {
+        let tile_two = layout_frame("tile", 2).windows;
+        let tile_three = layout_frame("tile", 3).windows;
+        assert_eq!(tile_three[2], tile_two[1]);
+        assert!(tile_three[1].x > 0.5);
+
+        let deck_two = layout_frame("deck", 2).windows;
+        let deck_three = layout_frame("deck", 3).windows;
+        assert_eq!(deck_three[2], deck_two[1]);
+        assert_eq!(deck_three[1], deck_two[0]);
+
+        let monocle_two = layout_frame("monocle", 2);
+        let monocle_three = layout_frame("monocle", 3);
+        assert_eq!(monocle_two.windows[0], monocle_two.windows[1]);
+        assert_eq!(monocle_three.windows.len(), 3);
+        assert_eq!(monocle_three.bars.len(), 3);
     }
 
     #[test]
@@ -822,14 +892,14 @@ mod tests {
         assert!(fair.iter().any(|window| (window.h - fair[0].h).abs() > 0.05));
 
         let monocle = layout_frame("monocle", 3);
-        assert_eq!(monocle.windows.len(), 1);
+        assert_eq!(monocle.windows.len(), 3);
         assert_eq!(monocle.bars.len(), 3);
         assert!(monocle.windows[0].y > monocle.bars[0].y);
 
         let deck = layout_frame("deck", 3);
-        assert_eq!(deck.windows.len(), 2);
+        assert_eq!(deck.windows.len(), 3);
         assert_eq!(deck.bars.len(), 2);
-        assert!(deck.windows[0].x < deck.windows[1].x);
+        assert!(deck.windows[2].x < deck.windows[1].x);
 
         let vertical_scroller = layout_frame("vertical_scroller", 3).windows;
         assert!(vertical_scroller[0].y < 0.0);
@@ -851,11 +921,13 @@ mod tests {
     #[test]
     fn transition_interpolates_items_and_alpha() {
         let from = vec![PreviewItem {
+            key: ItemKey::Window(0),
             rect: rect(0.0, 0.0, 1.0, 1.0),
             alpha: 1.0,
             bar: false,
         }];
         let to = vec![PreviewItem {
+            key: ItemKey::Window(0),
             rect: rect(0.0, 0.0, 0.5, 0.5),
             alpha: 1.0,
             bar: false,

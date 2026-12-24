@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Once;
 use std::time::Duration;
 
 const TRANSFORMS: &[&str] = &[
@@ -797,33 +798,54 @@ fn configured_name_for_monitor(
         .filter(|name| !name.is_empty())
 }
 
+fn install_identify_css() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let css = "window.monitor-identify { background-color: transparent; background-image: none; box-shadow: none; }\n.identify-canvas { background-color: transparent; }\n";
+        let provider = gtk::CssProvider::new();
+        provider.load_from_data(css);
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
+    });
+}
+
 fn draw_identify_screen(cr: &gtk::cairo::Context, width: f64, height: f64, name: &str) {
-    cr.set_source_rgb(0.025, 0.025, 0.035);
-    cr.paint().ok();
-    let mut size = (height * 0.18).clamp(48.0, 360.0);
-    cr.set_font_size(size);
-    if let Ok(extents) = cr.text_extents(name) {
-        if extents.width() > width * 0.8 {
-            size *= width * 0.8 / extents.width();
-        }
-    }
-    cr.set_font_size(size);
-    if let Ok(extents) = cr.text_extents(name) {
-        if extents.height() > height * 0.35 {
-            size *= height * 0.35 / extents.height();
-        }
-    }
-    cr.set_font_size(size);
-    cr.set_source_rgb(0.96, 0.96, 0.98);
+    cr.save().ok();
+    cr.select_font_face(
+        "Sans",
+        gtk::cairo::FontSlant::Normal,
+        gtk::cairo::FontWeight::Bold,
+    );
+    let base_size = (height * 0.09).clamp(32.0, 180.0);
+    cr.set_font_size(base_size);
+    let scale = cr
+        .text_extents(name)
+        .map(|extents| {
+            let max_width = width * 0.4;
+            let max_height = height * 0.16;
+            (max_width / extents.width().max(1.0))
+                .min(max_height / extents.height().max(1.0))
+                .min(1.0)
+        })
+        .unwrap_or(1.0);
+    cr.set_font_size(base_size * scale);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
     if let Ok(extents) = cr.text_extents(name) {
         let x = (width - extents.width()) / 2.0 - extents.x_bearing();
         let y = (height - extents.height()) / 2.0 - extents.y_bearing();
         cr.move_to(x, y);
         let _ = cr.show_text(name);
     }
+    cr.restore().ok();
 }
 
 fn show_monitor_identify(rows: &[MonitorRow], windows: &Rc<RefCell<Vec<gtk::Window>>>) {
+    install_identify_css();
     let Some(display) = gtk::gdk::Display::default() else {
         return;
     };
@@ -848,7 +870,12 @@ fn show_monitor_identify(rows: &[MonitorRow], windows: &Rc<RefCell<Vec<gtk::Wind
             .resizable(false)
             .can_focus(false)
             .build();
+        window.add_css_class("monitor-identify");
         let area = gtk::DrawingArea::new();
+        area.add_css_class("identify-canvas");
+        area.set_hexpand(true);
+        area.set_vexpand(true);
+        area.set_can_target(false);
         let draw_name = name.clone();
         area.set_draw_func(move |_, cr, width, height| {
             draw_identify_screen(cr, width as f64, height as f64, &draw_name);
