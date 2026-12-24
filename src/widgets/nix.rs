@@ -288,7 +288,9 @@ pub fn literal_for_widget(widget: WidgetKind, value: &str) -> String {
                 nix_path_literal(value)
             }
         }
-        WidgetKind::Dropdown | WidgetKind::Radio => choice_literal(value),
+        WidgetKind::Dropdown | WidgetKind::Radio | WidgetKind::Layout | WidgetKind::BarPresets => {
+            choice_literal(value)
+        }
         WidgetKind::Packages => {
             let items = value::list_items(value).unwrap_or_else(|| vec![value.trim().to_string()]);
             serialize_packages(&items)
@@ -750,6 +752,11 @@ mod tests {
     // INVENTORY: dispatch.13.6
     fn dropdown_literals_keep_verbs_bare() {
         assert_eq!(literal_for_widget(WidgetKind::Dropdown, "auto"), "\"auto\"");
+        assert_eq!(literal_for_widget(WidgetKind::Layout, "tile"), "\"tile\"");
+        assert_eq!(
+            literal_for_widget(WidgetKind::BarPresets, "default"),
+            "\"default\""
+        );
         assert_eq!(literal_for_widget(WidgetKind::Radio, "auto"), "\"auto\"");
         assert_eq!(literal_for_widget(WidgetKind::Dropdown, "true"), "true");
         assert_eq!(literal_for_widget(WidgetKind::Dropdown, "42"), "42");

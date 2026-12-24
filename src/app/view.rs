@@ -160,11 +160,23 @@ pub(super) fn refresh_search(app: &Rc<App>) {
     if matches!(*app.grid_level.borrow(), GridLevel::Page { .. }) {
         return;
     }
-    let search_focused = app.search.has_focus();
+    let search_focused = gtk::prelude::GtkWindowExt::focus(&app.window)
+        .is_some_and(|focus| focus_is_within(&focus, app.search.clone().upcast_ref()));
     rebuild_grid(app);
     if search_focused {
         app.search.grab_focus();
     }
+}
+
+fn focus_is_within(focus: &gtk::Widget, ancestor: &gtk::Widget) -> bool {
+    let mut current = Some(focus.clone());
+    while let Some(widget) = current {
+        if widget == *ancestor {
+            return true;
+        }
+        current = widget.parent();
+    }
+    false
 }
 
 /// Make a page requested by `--page` the visible level.
@@ -530,5 +542,23 @@ mod tests {
             Some("category:02-Core")
         );
         assert_eq!(page(GridPlace::Home).place_key(), None);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn focus_chain_detects_a_child_focused_under_the_search_entry() {
+        if gtk::init().is_err() {
+            eprintln!("skipping focus check: no display");
+            return;
+        }
+        let ancestor = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let child = gtk::Label::new(Some("child"));
+        ancestor.append(&child);
+        let ancestor_widget: gtk::Widget = ancestor.clone().upcast();
+        let child_widget: gtk::Widget = child.clone().upcast();
+        let other_widget: gtk::Widget = gtk::Label::new(Some("other")).upcast();
+        assert!(focus_is_within(&ancestor_widget, &ancestor_widget));
+        assert!(focus_is_within(&child_widget, &ancestor_widget));
+        assert!(!focus_is_within(&other_widget, &ancestor_widget));
     }
 }

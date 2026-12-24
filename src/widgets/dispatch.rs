@@ -1,5 +1,6 @@
 #[cfg(feature = "ojuny-widgets")]
 use super::bar::{build_bar, build_dock};
+use super::bar_presets::build_bar_presets;
 use super::basic::{
     build_color, build_dropdown, build_entry, build_list, build_multiline, build_package_editor,
     build_raw, build_slider, build_spin, build_switch,
@@ -15,6 +16,7 @@ use super::font::build_font;
 use super::grid::build_grid_configuration;
 use super::icon_theme::build_icon_theme;
 use super::keybinds::build_keybinds;
+use super::layout::build_layout;
 #[cfg(feature = "ojuny-widgets")]
 use super::menu::build_menu;
 use super::module_list::build_module_list;
@@ -105,6 +107,14 @@ fn build_editor(record: &Record, type_str: Option<&str>, ctx: &BuildContext) -> 
         WidgetKind::Dropdown | WidgetKind::Radio => {
             let choices = resolve_choices(spec, type_str);
             build_dropdown(&choices, value_text)
+        }
+        WidgetKind::Layout => {
+            let choices = resolve_choices(spec, type_str);
+            build_layout(value_text, &choices)
+        }
+        WidgetKind::BarPresets => {
+            let choices = resolve_choices(spec, type_str);
+            build_bar_presets(value_text, &choices)
         }
         WidgetKind::Spin => build_spin(spec, value_text),
         WidgetKind::Slider => Editor::Slider(build_slider(spec, value_text)),
@@ -401,6 +411,11 @@ mod tests {
     fn parses_bespoke_widget_names() {
         assert_eq!(WidgetKind::parse("keybinds"), Some(WidgetKind::Keybinds));
         assert_eq!(WidgetKind::parse("monitors"), Some(WidgetKind::Monitors));
+        assert_eq!(WidgetKind::parse("layout"), Some(WidgetKind::Layout));
+        assert_eq!(
+            WidgetKind::parse("bar-presets"),
+            Some(WidgetKind::BarPresets)
+        );
         assert_eq!(WidgetKind::parse("theme"), Some(WidgetKind::Theme));
         assert_eq!(WidgetKind::parse("wallpaper"), Some(WidgetKind::Wallpaper));
         assert_eq!(WidgetKind::parse("file"), Some(WidgetKind::File));
@@ -595,6 +610,25 @@ mod tests {
         assert_eq!(choices.last().map(String::as_str), Some("\"c\""));
         assert_eq!(combo.selected(), 2);
         assert_eq!(editor.to_nix(), "\"c\"");
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display; run with --ignored --test-threads=1"]
+    fn layout_and_bar_preset_widgets_keep_dropdown_serialization() {
+        if !gtk_ready() {
+            return;
+        }
+        let layout_choices = vec!["tile".to_string(), "dwindle".to_string()];
+        let layout = build_layout("\"dwindle\"", &layout_choices);
+        assert!(matches!(layout, Editor::PreviewDropdown { .. }));
+        assert_eq!(layout.to_nix(), "\"dwindle\"");
+        assert!(layout.unchanged("\"dwindle\""));
+
+        let preset_choices = vec!["default".to_string(), "custom".to_string()];
+        let preset = build_bar_presets("\"custom\"", &preset_choices);
+        assert!(matches!(preset, Editor::PreviewDropdown { .. }));
+        assert_eq!(preset.to_nix(), "\"custom\"");
+        assert!(preset.unchanged("\"custom\""));
     }
 
     // INVENTORY: dispatch.6.6

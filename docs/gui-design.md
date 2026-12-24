@@ -249,10 +249,11 @@ configuration by following `imports` transitively. `@menu systems` overrides
 the graph, and the `hosts/<host>/` directory name is the fallback when no origin
 can be resolved. The special name `"all"` in a `systems` list matches every host.
 
-Bespoke controls (`keybinds`, `monitors`, `theme`, `wallpaper`, `font`,
-`icon-theme`, `cursor-theme`, `menu`, `plugins`, `bar`, `dock`, `users`,
-`facter`, `docker`, `secureboot`, `mounts`) render a configuration-specific UI for a
-single option, with their own add, remove, and reorder actions. The generic
+Bespoke controls (`keybinds`, `monitors`, `layout`, `bar-presets`, `theme`,
+`wallpaper`, `font`, `icon-theme`, `cursor-theme`, `menu`, `plugins`, `bar`,
+`dock`, `users`, `facter`, `docker`, `secureboot`, `mounts`) render a
+configuration-specific UI for a single option, with their own add, remove, and
+reorder actions. The generic
 controls (`keybinds`, `wallpaper`, `facter`, `docker`, and
 `grid-configuration`) take their schema from flat `@option` directives or from
 data files. `bar`, `dock`, `menu`, `plugins`, and the Dux grid profiles stay
@@ -266,6 +267,14 @@ registry and renders its declarative `ToggleSetting`, `StringSetting`,
 `SliderSetting`, `SelectionSetting`, `ColorSetting`, and list controls.
 Defaults are shown without being written until changed; plugins with custom QML
 keep their existing configuration fields.
+
+The monitors canvas shows each monitor's name inside its rectangle and has an
+`Identify` action that overlays every output name on its monitor for 10 seconds.
+The overlay labels are non-interactive, so clicks and drags still reach the
+canvas. The generic `layout` control stays a dropdown but adds an animated 16x9
+monitor preview of fake empty windows for the selected layout. The generic
+`bar-presets` control stays a dropdown and adds a 16x9 line-art monitor preview
+for every bar preset, with a question mark for `custom`.
 
 The `users` control edits the whole `users.users` set as one expander per
 account. It shows description, password hash, extra groups, UID, shell, SSH

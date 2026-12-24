@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 const TRANSFORMS: &[&str] = &[
     "normal",
@@ -32,6 +33,8 @@ const TRANSFORMS: &[&str] = &[
     "flipped-180",
     "flipped-270",
 ];
+
+pub(crate) const IDENTIFY_SECONDS: u64 = 10;
 
 const GEOMETRY_PATHS: &[&str] = &[
     "width",
@@ -855,7 +858,16 @@ pub(crate) fn build_monitors(record: &Record) -> Editor {
             }
         }
     });
-    root.append(&canvas);
+    let identify_layer = gtk::Fixed::new();
+    identify_layer.set_halign(gtk::Align::Fill);
+    identify_layer.set_valign(gtk::Align::Fill);
+    identify_layer.set_hexpand(true);
+    identify_layer.set_vexpand(true);
+    identify_layer.set_can_target(false);
+    let canvas_overlay = gtk::Overlay::new();
+    canvas_overlay.set_child(Some(&canvas));
+    canvas_overlay.add_overlay(&identify_layer);
+    root.append(&canvas_overlay);
 
     let mc = MonitorCanvas {
         canvas: canvas.clone(),
@@ -917,11 +929,14 @@ pub(crate) fn build_monitors(record: &Record) -> Editor {
         let snap_tolerance = snap_tolerance.clone();
         move |spin| snap_tolerance.set(spin.value())
     });
+    let identify = gtk::Button::with_label("Identify");
+    identify.set_tooltip_text(Some("Show each monitor's name on it for 10 seconds"));
     let recenter = gtk::Button::with_label("Re-center view");
     let recenter_monitor = gtk::Button::with_label("Re-center monitor");
     let remove = gtk::Button::with_label("Remove monitor");
     remove.add_css_class("destructive-action");
     let add = gtk::Button::with_label("Add monitor");
+    actions.insert(&identify, -1);
     actions.insert(&recenter, -1);
     actions.insert(&recenter_monitor, -1);
     actions.insert(&remove, -1);
@@ -929,6 +944,63 @@ pub(crate) fn build_monitors(record: &Record) -> Editor {
     actions.insert(&snap_label, -1);
     actions.insert(&snap, -1);
     root.append(&actions);
+    {
+        let rows = rows.clone();
+        let view = view.clone();
+        let identify_layer = identify_layer.clone();
+        let identify_labels: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+        let identify_timer: Rc<RefCell<Option<glib::SourceId>>> =
+            Rc::new(RefCell::new(None));
+        identify.connect_clicked(move |_| {
+            for label in identify_labels.borrow_mut().drain(..) {
+                identify_layer.remove(&label);
+            }
+            if let Some(id) = identify_timer.borrow_mut().take() {
+                id.remove();
+            }
+            let rows = rows.borrow();
+            let v = view.get();
+            for row in rows.iter() {
+                let name = row.name.text().trim().to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let (x, y, w, h, _, _) = row_footprint(row);
+                let (px, py, pw, ph) = v.rect_on_screen(x, y, w, h);
+                let label = gtk::Label::builder()
+                    .label(&name)
+                    .xalign(0.5)
+                    .yalign(0.5)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .max_width_chars(16)
+                    .css_classes(["title-3", "osd"])
+                    .build();
+                label.set_size_request(
+                    pw.max(1.0).round() as i32,
+                    ph.max(1.0).round() as i32,
+                );
+                label.set_halign(gtk::Align::Start);
+                label.set_valign(gtk::Align::Start);
+                label.set_can_target(false);
+                identify_layer.put(&label, px, py);
+                identify_labels.borrow_mut().push(label.upcast());
+            }
+            drop(rows);
+            let labels = identify_labels.clone();
+            let layer = identify_layer.clone();
+            let timer = identify_timer.clone();
+            let id = glib::timeout_add_local_once(
+                Duration::from_secs(IDENTIFY_SECONDS),
+                move || {
+                    for label in labels.borrow_mut().drain(..) {
+                        layer.remove(&label);
+                    }
+                    timer.borrow_mut().take();
+                },
+            );
+            *identify_timer.borrow_mut() = Some(id);
+        });
+    }
     {
         let mc_recenter = mc.clone();
         let rows = rows.clone();
@@ -1244,7 +1316,7 @@ pub(crate) fn monitor_scaffold(
 mod tests {
     use super::{
         build_monitors, monitor_scaffold, monitors_nix, output_scan, refresh_literal, scene_bounds,
-        Editor,
+        Editor, IDENTIFY_SECONDS,
     };
     use crate::model::Record;
     use gtk::prelude::*;
@@ -1256,6 +1328,54 @@ mod tests {
         assert_eq!(refresh_literal(59.94), "59.94");
         assert_eq!(refresh_literal(144.0), "144");
         assert_eq!(refresh_literal(165.02), "165.02");
+    }
+
+    #[test]
+    fn identify_duration_is_ten_seconds() {
+        assert_eq!(IDENTIFY_SECONDS, 10);
+    }
+
+    fn collect_labels(widget: &gtk::Widget, out: &mut Vec<(gtk::Label, String)>) {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            let text = label.text().to_string();
+            if !text.is_empty() {
+                out.push((label.clone(), text));
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            collect_labels(&current, out);
+            child = current.next_sibling();
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a display; run with `cargo test -- --ignored`"]
+    fn identify_shows_names_on_each_monitor_without_capturing_clicks() {
+        if gtk::init().is_err() {
+            eprintln!("skipping identify check: no display");
+            return;
+        }
+        let value = r#"{
+          "eDP-1" = { width = 1920; height = 1080; refresh = 60; xPos = 0; yPos = 0; scale = 1.0; };
+          "HDMI-A-1" = { width = 2560; height = 1440; refresh = 144; xPos = 1920; yPos = 0; scale = 1.0; };
+        }"#;
+        let editor = build_monitors(&record(value));
+        let Editor::Monitors { root, .. } = editor else {
+            panic!("monitors editor expected");
+        };
+        let root_widget: gtk::Widget = root.clone().upcast();
+        let button = find_button(&root_widget, "Identify").expect("identify button");
+        button.emit_by_name::<()>("clicked", &[]);
+        let mut labels = Vec::new();
+        collect_labels(&root_widget, &mut labels);
+        for name in ["eDP-1", "HDMI-A-1"] {
+            let (label, _) = labels
+                .iter()
+                .find(|(_, text)| text == name)
+                .unwrap_or_else(|| panic!("missing identify label for {name}"));
+            assert!(!label.can_target(), "identify label must pass clicks through");
+        }
     }
 
     #[test]

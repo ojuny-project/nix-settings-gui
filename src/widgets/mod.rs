@@ -1,5 +1,6 @@
 #[cfg(feature = "ojuny-widgets")]
 mod bar;
+mod bar_presets;
 mod basic;
 #[allow(dead_code)]
 pub(crate) mod category_icon;
@@ -24,6 +25,7 @@ mod grid_layout;
 mod icon;
 mod icon_theme;
 mod keybinds;
+mod layout;
 #[cfg(feature = "ojuny-widgets")]
 mod menu;
 pub(crate) mod menu_icon;

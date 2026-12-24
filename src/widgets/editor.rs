@@ -37,6 +37,11 @@ pub enum Editor {
         combo: gtk::DropDown,
         choices: Vec<String>,
     },
+    PreviewDropdown {
+        root: gtk::Box,
+        combo: gtk::DropDown,
+        choices: Vec<String>,
+    },
     Spin {
         root: gtk::Box,
         spin: gtk::SpinButton,
@@ -202,6 +207,7 @@ impl Editor {
         match self {
             Editor::Switch(w) => w.clone().upcast(),
             Editor::Dropdown { combo, .. } => combo.clone().upcast(),
+            Editor::PreviewDropdown { root, .. } => root.clone().upcast(),
             Editor::Spin { root, .. } => root.clone().upcast(),
             Editor::Slider(w) => w.clone().upcast(),
             Editor::Text(w) => w.clone().upcast(),
@@ -247,6 +253,12 @@ impl Editor {
         match self {
             Editor::Switch(w) => if w.is_active() { "true" } else { "false" }.to_string(),
             Editor::Dropdown { combo, choices } => choices
+                .get(combo.selected() as usize)
+                .cloned()
+                .unwrap_or_else(|| quote("")),
+            Editor::PreviewDropdown {
+                combo, choices, ..
+            } => choices
                 .get(combo.selected() as usize)
                 .cloned()
                 .unwrap_or_else(|| quote("")),
@@ -532,7 +544,9 @@ impl Editor {
     /// The selected index of a dropdown editor as a number, 0 for other kinds.
     pub fn current_choice(&self) -> f64 {
         match self {
-            Editor::Dropdown { combo, .. } => combo.selected() as f64,
+            Editor::Dropdown { combo, .. } | Editor::PreviewDropdown { combo, .. } => {
+                combo.selected() as f64
+            }
             _ => 0.0,
         }
     }
@@ -597,7 +611,7 @@ impl Editor {
                 let update = update.clone();
                 widget.connect_active_notify(move |_| update());
             }
-            Editor::Dropdown { combo, .. } => {
+            Editor::Dropdown { combo, .. } | Editor::PreviewDropdown { combo, .. } => {
                 let update = update.clone();
                 combo.connect_selected_notify(move |_| update());
             }

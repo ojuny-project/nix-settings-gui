@@ -115,7 +115,12 @@ delegates to the gated `widgets/dms_catalog.rs` when `ojuny-widgets` is enabled.
 are always compiled; only the DMS profiles, registries, and card data are gated.
 `widgets/docker.rs`, `widgets/keybinds.rs`, `widgets/wallpaper.rs`,
 `widgets/facter.rs`, and `widgets/facter_detect.rs` are generic and read their
-schema from `@option` directives or data files. `widgets/secureboot.rs`
+schema from `@option` directives or data files. `widgets/layout.rs` and
+`widgets/bar_presets.rs` are generic dropdown widgets with preview panes: the
+layout preview animates fake empty windows for a Mango layout name, and the bar
+preset preview draws line art for the selected bar layout. `widgets/monitors.rs`
+also owns the 10-second click-through `Identify` overlay on its canvas.
+`widgets/secureboot.rs`
 renders the Secure Boot card and `widgets/secureboot_wizard.rs` renders the
 stage-driven setup dialog; both use hooks so they stay free of process handling
 and file writes. A style editor can emit

@@ -280,6 +280,8 @@ pub enum WidgetKind {
     TableList,
     Keybinds,
     Monitors,
+    Layout,
+    BarPresets,
     Theme,
     Wallpaper,
     File,
@@ -323,6 +325,8 @@ impl WidgetKind {
             "table-list" | "tablelist" => Self::TableList,
             "keybinds" => Self::Keybinds,
             "monitors" => Self::Monitors,
+            "layout" => Self::Layout,
+            "bar-presets" | "barpresets" => Self::BarPresets,
             "theme" => Self::Theme,
             "wallpaper" => Self::Wallpaper,
             "file" => Self::File,
@@ -1122,6 +1126,11 @@ mod tests {
         );
         assert_eq!(WidgetKind::parse("keybinds"), Some(WidgetKind::Keybinds));
         assert_eq!(WidgetKind::parse("monitors"), Some(WidgetKind::Monitors));
+        assert_eq!(WidgetKind::parse("layout"), Some(WidgetKind::Layout));
+        assert_eq!(
+            WidgetKind::parse("bar-presets"),
+            Some(WidgetKind::BarPresets)
+        );
         assert_eq!(WidgetKind::parse("theme"), Some(WidgetKind::Theme));
         assert_eq!(WidgetKind::parse("wallpaper"), Some(WidgetKind::Wallpaper));
         assert_eq!(WidgetKind::parse("file"), Some(WidgetKind::File));

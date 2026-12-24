@@ -302,6 +302,8 @@ its own interface, such as a Dux Modular Shell or mango IPC call.
 | `table-list` | Editable table over a list of sets | `[ { ... } ... ]` |
 | `keybinds` | Bind list with a modifier+keys preview and edit popout | mode -> name -> bind set |
 | `monitors` | Draggable output layout canvas over the generic output contract | attribute set keyed by output name |
+| `layout` | Dropdown with an animated 16x9 layout preview | layout name string |
+| `bar-presets` | Dropdown with a 16x9 line-art bar preset preview | preset name string |
 | `theme` | Scheme picker with colour swatches | short scheme name string |
 | `font` | Searchable font chooser with live or baked previews | font family string |
 | `icon-theme` | Searchable icon theme chooser with icon previews | theme directory name string |
@@ -412,7 +414,9 @@ shape.
 | Widget | Attach to | Shape |
 |--------|-----------|-------|
 | `keybinds` | a bind mode or list of bind sets | Defaults to `name -> { modifier; keys; dispatcher; args; description; group; subcat; }`. `bindFields`, `bindFieldTypes`, `bindPreview`, `bindSort`, and `bindKeyField` replace that schema. Unknown fields are preserved verbatim. |
-| `monitors` | `services.nix-settings-gui.monitors` | An attribute set keyed by output name. Each value carries the generic output keys, grouped under `match`, `color`, `hdr`, `sync`, `render`, `signal`, `reserved`, `hotCorners`, and `background`. The key is the identity and cannot be renamed. See `outputs-contract.md`. |
+| `monitors` | `services.nix-settings-gui.monitors` | An attribute set keyed by output name. Each value carries the generic output keys, grouped under `match`, `color`, `hdr`, `sync`, `render`, `signal`, `reserved`, `hotCorners`, and `background`. The key is the identity and cannot be renamed. See `outputs-contract.md`. The `Identify` button shows each output name on its monitor for 10 seconds with click-through labels. |
+| `layout` | any layout string option, e.g. `ojuny.workspaces.defaultLayout` | A dropdown whose value stays a layout name string. Below it, an animated 16x9 monitor preview shows fake empty windows for the selected layout (`tile`, `dwindle`, `scroller`, `monocle`, `deck`, `grid`, `fair`, the vertical variants, `right_tile`, and `center_tile`). |
+| `bar-presets` | any bar preset string option, e.g. `ojuny.dux.barPreset` | A dropdown whose value stays a preset name string. Below it, a 16x9 monitor line-art preview shows the selected bar preset: `default`, `taskbar`, `status`, `sidebar-left`, `sidebar-right`, `caelestia`, `goth`, `simple-island`, `simple-bar`, `none`, or `custom` (question mark). |
 | `theme` | the scheme option | a scheme name string. Shows a swatch per bundled scheme and writes the short name (`base16-ocean` becomes `ocean`). `polarity` and `wallpaper` stay separate options. |
 | `font` | a font family option, e.g. `stylix.fonts.monospace.name` | An inline search list with previews. The shipped catalog contains Nixpkgs font families, including Nerd Fonts; an `Installed only` toggle hides entries that are not installed. Selecting an entry writes the family and the package named by `packageOption`. `monospace = true` filters the list. |
 | `icon-theme` | an icon theme option, e.g. `stylix.icons.dark` | An inline search list with live sample icons for installed themes and baked preview sheets for uninstalled themes. An `Installed only` toggle hides entries that are not installed. Selecting an entry writes the theme and the package named by `packageOption`; `variant` filters dark or light entries. |
