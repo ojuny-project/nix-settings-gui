@@ -269,8 +269,9 @@ Defaults are shown without being written until changed; plugins with custom QML
 keep their existing configuration fields.
 
 The monitors canvas shows each monitor's name inside its rectangle and has an
-`Identify` action that opens a temporary fullscreen, click-through window on
-each physical monitor showing that monitor's name centered for 10 seconds. The
+`Identify` action that opens a transparent, click-through layer-shell surface on
+each physical monitor showing that monitor's name centered for 10 seconds, with
+a fullscreen window fallback on compositors without layer-shell support. The
 internal layout canvas is untouched. The generic `layout` control stays a
 dropdown and adds an animated 16x9 monitor preview that keeps adding fake
 windows to demonstrate the selected layout. The generic `bar-presets` control

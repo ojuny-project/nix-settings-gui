@@ -119,8 +119,10 @@ schema from `@option` directives or data files. `widgets/layout.rs` and
 `widgets/bar_presets.rs` are generic dropdown widgets with preview panes: the
 layout preview continuously animates fake windows being added into the
 selected Mango layout, and the bar preset preview draws line art for the
-selected bar layout. `widgets/monitors.rs` also owns the 10-second
-click-through fullscreen `Identify` windows on each physical monitor.
+selected bar layout. `widgets/monitors.rs` also owns the 10-second `Identify` action, which uses
+`src/monitor_identify.rs` to draw transparent, click-through layer-shell text
+surfaces on each physical output, with a fullscreen window fallback when
+layer-shell is unavailable.
 `widgets/secureboot.rs`
 renders the Secure Boot card and `widgets/secureboot_wizard.rs` renders the
 stage-driven setup dialog; both use hooks so they stay free of process handling

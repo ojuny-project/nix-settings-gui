@@ -845,6 +845,26 @@ fn draw_identify_screen(cr: &gtk::cairo::Context, width: f64, height: f64, name:
 }
 
 fn show_monitor_identify(rows: &[MonitorRow], windows: &Rc<RefCell<Vec<gtk::Window>>>) {
+    if crate::monitor_identify::layer_shell_available() {
+        let targets = rows
+            .iter()
+            .filter_map(|row| {
+                let name = row.name.text().trim().to_string();
+                if name.is_empty() {
+                    return None;
+                }
+                let (x, y, _, _, _, _) = row_footprint(row);
+                Some(crate::monitor_identify::IdentifyTarget { name, x, y })
+            })
+            .collect();
+        crate::monitor_identify::spawn_identify(targets);
+        return;
+    }
+    crate::monitor_identify::cancel_identify();
+    show_monitor_identify_windows(rows, windows);
+}
+
+fn show_monitor_identify_windows(rows: &[MonitorRow], windows: &Rc<RefCell<Vec<gtk::Window>>>) {
     install_identify_css();
     let Some(display) = gtk::gdk::Display::default() else {
         return;

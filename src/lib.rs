@@ -21,6 +21,7 @@ pub mod flake_update;
 pub mod headless;
 pub mod icon_fallback;
 pub mod metadata;
+mod monitor_identify;
 pub mod model;
 pub mod monitor_detect;
 pub mod mounts;
