@@ -115,8 +115,10 @@ the header and bottom bars.
 
 The "Flake Inputs" sidebar entry opens a page listing the flake's top-level
 inputs. Each row shows the input name, its `@input description` or URL, and
-edit and delete buttons. A missing declared input produces a banner and an
-"Add N missing input(s)" action.
+edit and delete buttons. A missing declared input produces a banner, an
+"Add N missing input(s)" action, and a warning icon in the sidebar and the
+categories grid chrome. The warning icon names the missing inputs in its
+tooltip and opens this page when clicked.
 
 The exact `nixpkgs` input is not part of that list. A `PreferencesGroup` card at
 the top shows its source URL and the revision pinned in `flake.lock`, with a
@@ -181,7 +183,9 @@ launch that raises the open window.
 - Configure: opens the settings submenu (section 7).
 - Add file: opens the new-file dialog (section 9).
 - Save: writes all staged edits (section 5).
-- Save & rebuild: saves, then spawns the rebuild (section 8).
+- Save & rebuild: saves, then spawns the rebuild (section 8). When declared
+  inputs are missing, it shows a warning dialog and opens Flake Inputs instead
+  of saving or rebuilding.
 - Git sync: pulls, offers a commit message when the tree is dirty, then commits
   and pushes (section 5).
 - A spinner shows while a save or rebuild runs. A second spinner shows while an
@@ -399,10 +403,13 @@ Recent flake paths are also persisted here for the open flow.
 
 ## 8. Rebuild flow
 
-Save & rebuild first performs a full batched save. On success it spawns the
-configured terminal running the rebuild command, with the working directory set
-to the flake root. The app does not wait for the terminal to exit and does not
-manage privileges. If the save fails, the rebuild is not run.
+Save & rebuild first checks that every declared flake input exists in
+`flake.nix`. If any are missing, it shows a warning dialog naming them and opens
+the Flake Inputs page without saving or rebuilding. Otherwise it performs a full
+batched save. On success it spawns the configured terminal running the rebuild
+command, with the working directory set to the flake root. The app does not wait
+for the terminal to exit and does not manage privileges. If the save fails, the
+rebuild is not run.
 
 ## 9. Add-file flow
 

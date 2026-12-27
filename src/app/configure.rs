@@ -57,7 +57,7 @@ impl ConfigureForm {
         reload_entry.set_text(config.environment_reload_command.as_deref().unwrap_or(""));
         reload_entry.set_hexpand(true);
         reload_entry.set_placeholder_text(Some(
-            "Optional command run after a successful rebuild, for example dms kill && mmsg dispatch spawn_shell,dms run --session",
+            "Optional command run after a successful rebuild, for example dms kill && mmsg dispatch spawn_shell,dms run",
         ));
         let splash_switch = gtk::Switch::new();
         splash_switch.set_active(config.show_splash_on_reload);

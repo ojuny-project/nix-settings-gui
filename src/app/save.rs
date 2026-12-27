@@ -190,7 +190,23 @@ fn collect_package_checks(app: &Rc<App>) -> Vec<(String, String)> {
     checks
 }
 
+fn block_missing_inputs(app: &Rc<App>) -> bool {
+    let missing = super::inputs::missing_inputs(app);
+    let Some(message) = super::inputs::missing_rebuild_message(&missing) else {
+        return false;
+    };
+    clear_busy(app);
+    app.status
+        .set_text("Cannot rebuild: missing declared input(s)");
+    show_error(&app.window, &message);
+    super::menu::show_inputs_page(app);
+    true
+}
+
 pub(super) fn save_all(app: &Rc<App>, tx: &Tx, rebuild: bool) {
+    if rebuild && block_missing_inputs(app) {
+        return;
+    }
     let edits = collect_edits(app);
     match save_start(edits.is_empty(), validation_error(app)) {
         SaveStart::NothingToSave => {

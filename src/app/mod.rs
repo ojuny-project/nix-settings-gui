@@ -260,6 +260,7 @@ fn build_ui(
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["title-3"])
         .build();
+    let grid_inputs_warning = view::grid_warning_button();
     let grid_chrome = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     grid_chrome.set_margin_top(8);
     grid_chrome.set_margin_bottom(8);
@@ -269,6 +270,7 @@ fn build_ui(
     grid_chrome.append(&grid_top);
     grid_chrome.append(&grid_all);
     grid_chrome.append(&grid_title);
+    grid_chrome.append(&grid_inputs_warning);
 
     let grid_flow = gtk::FlowBox::new();
     grid_flow.set_selection_mode(gtk::SelectionMode::Single);
@@ -451,6 +453,7 @@ fn build_ui(
         inputs_list,
         inputs_page,
         inputs_warning,
+        grid_inputs_warning,
         showing_inputs: Cell::new(true),
         stack,
         nixd_banner,
@@ -530,6 +533,12 @@ fn build_ui(
             .connect_child_activated(move |_, child| {
                 view::activate_tile(&app, &child.widget_name())
             });
+    }
+    {
+        let app = app_state.clone();
+        app_state
+            .grid_inputs_warning
+            .connect_clicked(move |_| menu::show_inputs_page(&app));
     }
     view::init_view(&app_state);
     if view_mode == ViewMode::List {

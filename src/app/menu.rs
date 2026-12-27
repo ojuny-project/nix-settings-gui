@@ -143,7 +143,8 @@ pub(super) fn apply_page_pattern(app: &Rc<App>, pattern: &regex::Regex) {
     app.window.present();
 }
 
-fn show_inputs_page(app: &Rc<App>) {
+pub(super) fn show_inputs_page(app: &Rc<App>) {
+    app.page_pending.set(false);
     app.showing_inputs.set(true);
     app.current_file.borrow_mut().clear();
     app.list.unselect_all();

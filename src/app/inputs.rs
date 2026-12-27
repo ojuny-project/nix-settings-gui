@@ -141,15 +141,33 @@ fn missing_warning_tooltip(missing: &[DeclaredInput]) -> Option<String> {
     ))
 }
 
-pub(super) fn update_warning(app: &Rc<App>) {
+pub(super) fn missing_inputs(app: &Rc<App>) -> Vec<DeclaredInput> {
     let declared = declared_inputs(app);
     let existing = flake_inputs::load(&flake_file(app))
         .map(|document| document.inputs)
         .unwrap_or_default();
-    let missing = flake_inputs::missing_declared_inputs(&declared, &existing);
+    flake_inputs::missing_declared_inputs(&declared, &existing)
+}
+
+pub(super) fn missing_rebuild_message(missing: &[DeclaredInput]) -> Option<String> {
+    let warning = missing_warning_tooltip(missing)?;
+    Some(format!(
+        "Cannot rebuild: {warning}. Add the missing inputs on the Flake Inputs page."
+    ))
+}
+
+fn warning_visible(tooltip: Option<&str>) -> bool {
+    tooltip.is_some()
+}
+
+pub(super) fn update_warning(app: &Rc<App>) {
+    let missing = missing_inputs(app);
     let tooltip = missing_warning_tooltip(&missing);
-    app.inputs_warning.set_visible(tooltip.is_some());
+    let visible = warning_visible(tooltip.as_deref());
+    app.inputs_warning.set_visible(visible);
     app.inputs_warning.set_tooltip_text(tooltip.as_deref());
+    app.grid_inputs_warning.set_visible(visible);
+    app.grid_inputs_warning.set_tooltip_text(tooltip.as_deref());
 }
 
 fn declared_inputs(app: &Rc<App>) -> Vec<DeclaredInput> {
@@ -1121,9 +1139,10 @@ fn confirm_delete(app: &Rc<App>, name: &str) {
 mod tests {
     use super::{
         apply_locked_input, begin_save, bulk_update_eligible, check_deadline, check_done_status,
-        checking_status, fetch_is_current, follows_names, missing_warning_tooltip,
-        nested_fetch_message, nested_names_problem, nested_url_problem, no_flake_status,
-        request_cancel, restored_value, save_outcome, updated_all_status, updated_status,
+        checking_status, fetch_is_current, follows_names, missing_rebuild_message,
+        missing_warning_tooltip, nested_fetch_message, nested_names_problem, nested_url_problem,
+        no_flake_status, request_cancel, restored_value, save_outcome, updated_all_status,
+        updated_status, warning_visible,
     };
     use crate::flake_inputs::DeclaredInput;
     use crate::flake_update::{InputState, InputStatus};
@@ -1212,6 +1231,42 @@ mod tests {
     fn t_inputs_4_7_the_banner_is_hidden_when_nothing_is_missing() {
         assert_eq!(missing_warning_tooltip(&[]), None);
         assert!(crate::flake_inputs::missing_declared_inputs(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn missing_declared_inputs_block_rebuild_with_a_named_warning() {
+        let missing = vec![
+            DeclaredInput {
+                name: "alpha".to_string(),
+                url: "github:owner/alpha".to_string(),
+                file: "flake.nix".to_string(),
+                line: 1,
+            },
+            DeclaredInput {
+                name: "beta".to_string(),
+                url: "github:owner/beta".to_string(),
+                file: "flake.nix".to_string(),
+                line: 2,
+            },
+        ];
+        let message = missing_rebuild_message(&missing).unwrap();
+        assert!(message.contains("2 declared input(s) missing: alpha, beta"));
+        assert!(message.contains("Flake Inputs page"));
+        assert_eq!(missing_rebuild_message(&[]), None);
+    }
+
+    #[test]
+    fn categories_warning_button_follows_missing_input_state() {
+        let missing = vec![DeclaredInput {
+            name: "alpha".to_string(),
+            url: "github:owner/alpha".to_string(),
+            file: "flake.nix".to_string(),
+            line: 1,
+        }];
+        assert!(!warning_visible(missing_warning_tooltip(&[]).as_deref()));
+        assert!(warning_visible(
+            missing_warning_tooltip(&missing).as_deref()
+        ));
     }
 
     #[test]

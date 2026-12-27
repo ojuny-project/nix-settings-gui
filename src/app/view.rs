@@ -213,6 +213,15 @@ pub(super) fn all_pages(app: &Rc<App>) {
     set_level(app, GridLevel::AllPages);
 }
 
+pub(super) fn grid_warning_button() -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name("dialog-warning-symbolic")
+        .tooltip_text("Missing declared flake inputs")
+        .visible(false)
+        .css_classes(["flat"])
+        .build()
+}
+
 fn set_level(app: &Rc<App>, level: GridLevel) {
     *app.grid_level.borrow_mut() = level;
     rebuild_grid(app);

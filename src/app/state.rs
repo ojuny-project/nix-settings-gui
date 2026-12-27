@@ -259,6 +259,7 @@ pub(super) struct App {
     pub(super) inputs_list: gtk::ListBox,
     pub(super) inputs_page: gtk::Box,
     pub(super) inputs_warning: gtk::Image,
+    pub(super) grid_inputs_warning: gtk::Button,
     pub(super) showing_inputs: Cell<bool>,
     pub(super) stack: gtk::Box,
     pub(super) nixd_banner: adw::Banner,

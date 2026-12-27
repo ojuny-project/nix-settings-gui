@@ -102,7 +102,9 @@ Edits are staged in memory and are not written until you save.
 - **Save** serializes every dirty control, patches the affected files, checks
   each result with `rnix`, formats with `nixfmt`, and writes atomically. If any
   file fails to parse, nothing is written and an error is shown.
-- **Save & rebuild** saves first, then runs the configured rebuild command in a
+- **Save & rebuild** checks declared flake inputs first. If an input is missing,
+  it shows a warning and opens Flake Inputs instead of saving or rebuilding.
+  Otherwise it saves first, then runs the configured rebuild command in a
   terminal. If the save fails, the rebuild does not run.
 - With `auto_git_sync` enabled, a successful **Save** or **Save & rebuild**
   also syncs git. The app fetches and checks the current branch against its
