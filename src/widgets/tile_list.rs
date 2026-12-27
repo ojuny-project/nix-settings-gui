@@ -74,6 +74,8 @@ pub(crate) struct WidgetTileList {
     pub(crate) section: TileSection,
     pub(crate) presets: Vec<(WidgetPresetSpec, Vec<PresetFieldSpec>)>,
     pub(crate) ctx: BuildContext,
+    /// The `@option` comment that annotated this widget list in the source.
+    pub(crate) comment: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -374,6 +376,7 @@ impl WidgetTileList {
     pub(crate) fn build(
         section: TileSection,
         value: &str,
+        comment: Option<String>,
         presets: &[(WidgetPresetSpec, Vec<PresetFieldSpec>)],
         ctx: &BuildContext,
         on_change: &ChangeHook,
@@ -618,6 +621,7 @@ impl WidgetTileList {
             section,
             presets,
             ctx: ctx.clone(),
+            comment,
         }
     }
 

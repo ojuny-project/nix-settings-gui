@@ -845,12 +845,14 @@ fn collect_binding(
     segments.extend(comps);
 
     let mut comment_span = None;
+    let mut comment_text = None;
     let mut spec = OptionSpec::default();
     let mut annotated = false;
     if let Some((body, start, end)) = &comment {
         if let Some((MarkerKind::Option, directives)) = dsl::parse_comment(body) {
             spec = OptionSpec::from_directives(&directives);
             comment_span = Some((*start, *end));
+            comment_text = Some(body.trim().to_string());
             annotated = true;
         }
     }
@@ -917,6 +919,7 @@ fn collect_binding(
         origin: origin.to_string(),
         spec,
         comment_span,
+        comment: comment_text,
     });
 }
 

@@ -31,6 +31,9 @@ pub struct Record {
     pub spec: OptionSpec,
     /// Span of the `@option` comment itself, when present.
     pub comment_span: Option<(usize, usize)>,
+    /// Source text of the `@option` comment, without surrounding whitespace.
+    /// Rewriters re-emit it so annotations survive a save.
+    pub comment: Option<String>,
 }
 
 impl Record {
