@@ -109,6 +109,7 @@ impl Descriptor {
             origin: String::new(),
             spec: self.spec(),
             comment_span: None,
+            comment: None,
         }
     }
 }
