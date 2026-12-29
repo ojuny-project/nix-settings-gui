@@ -790,7 +790,7 @@ pub(crate) fn remove_decision(state: EnableState) -> RemoveDecision {
 /// Candidate installed page files. The CLI names the file after the resolved
 /// service ID; `server-<id>` is also accepted for the installed module name.
 pub(crate) fn installed_page_candidates(base: &str, resolved_id: &str) -> Vec<PathBuf> {
-    let directory = Path::new(base).join("modules/server");
+    let directory = Path::new(base).join("modules/00-modules");
     vec![
         directory.join(format!("{resolved_id}.nix")),
         directory.join(format!("server-{resolved_id}.nix")),
@@ -806,7 +806,7 @@ pub(crate) fn read_installed_page(base: &str, resolved_id: &str) -> Result<Strin
         }
     }
     Err(format!(
-        "installed page for {resolved_id} was not found under modules/server"
+        "installed page for {resolved_id} was not found under modules/00-modules"
     ))
 }
 
@@ -840,7 +840,7 @@ pub(crate) fn install_confirmation(
     lines.push(if overwrite {
         "An existing page will be overwritten.".to_string()
     } else {
-        "The page will be written to modules/server/.".to_string()
+        "The page will be written to modules/00-modules/.".to_string()
     });
     if staged_edits {
         lines.push("The settings session has staged edits that are not saved yet.".to_string());
