@@ -15,10 +15,15 @@ at the top of the window. The app scans the directory tree, skipping
 
 Recent paths are remembered, so the selector offers them again next time.
 
-Only one window is open per session. A second launch raises the existing window
-and applies its `--page` value. `--page` matches visible menus and the built-in
+The normal window is single-instance. A second normal launch raises it and
+applies its `--page` value. `--page` matches visible menus and the built-in
 `Flake Inputs` page; a pattern that matches neither keeps the open page, or
 opens `Flake Inputs` when no menu is open.
+
+`--remote <path>` opens `<path>` in a remote window. Each remote path has one
+window, so a second launch for the same path raises it and applies `--page` and
+`--view`, while another path opens another window. Remote windows open the given
+path directly and do not change the persisted normal `flake_path` or recents.
 
 With `auto_git_sync` enabled, opening a flake pulls its branch with `--ff-only`
 first. A failed pull is shown as an error and the scan still runs on the local
@@ -106,6 +111,11 @@ Edits are staged in memory and are not written until you save.
   it shows a warning and opens Flake Inputs instead of saving or rebuilding.
   Otherwise it saves first, then runs the configured rebuild command in a
   terminal. If the save fails, the rebuild does not run.
+- In a remote window the same action is **Save & pre-build**. It performs the
+  same input check and save, then runs
+  `nixos-rebuild build --flake <path>#<host>` in a terminal. The selected host
+  is used when one is chosen. Pre-build does not activate, reload the
+  environment, or show the reload splash.
 - With `auto_git_sync` enabled, a successful **Save** or **Save & rebuild**
   also syncs git. The app fetches and checks the current branch against its
   upstream. If the branch is behind, diverged, has no upstream, or the fetch

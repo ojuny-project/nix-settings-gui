@@ -15,8 +15,8 @@ use super::git::{commit_message_dialog, start_save_sync};
 use super::inputs;
 use super::menu::rebuild_view;
 use super::save::{
-    clear_busy, collect_edits, failed_save_effects, package_error_status, rescan, run_rebuild,
-    save_success_invalidates_wallpaper, scan_finished, set_busy,
+    clear_busy, collect_edits, failed_save_effects, package_error_status, rescan,
+    run_post_save_build, save_success_invalidates_wallpaper, scan_finished, set_busy,
 };
 use super::state::{App, Msg, Tx};
 
@@ -565,7 +565,7 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
 
 fn finish_pending_rebuild(app: &Rc<App>) {
     if app.pending_rebuild.replace(false) {
-        run_rebuild(app);
+        run_post_save_build(app);
     }
 }
 
@@ -647,6 +647,18 @@ fn select_flake_index(flakes: &[PathBuf], configured: Option<&str>) -> usize {
                 .position(|flake| flake.display().to_string().ends_with("dendrite"))
         })
         .unwrap_or(0)
+}
+
+pub(super) fn populate_remote_flake(app: &Rc<App>, path: &str) {
+    let flake = PathBuf::from(path);
+    let label = flake
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    app.flake_combo.remove_all();
+    app.flake_combo.append(Some(path), &label);
+    *app.flakes.borrow_mut() = vec![flake];
+    app.flake_combo.set_active(Some(0));
 }
 
 pub(super) fn populate_flakes(app: &Rc<App>) -> Option<String> {

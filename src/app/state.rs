@@ -233,6 +233,7 @@ impl PluginRegistryState {
 
 pub(super) struct App {
     pub(super) window: adw::ApplicationWindow,
+    pub(super) remote: bool,
     pub(super) title: gtk::Label,
     pub(super) flake_combo: gtk::ComboBoxText,
     pub(super) search: gtk::SearchEntry,

@@ -14,10 +14,13 @@ Options:
                         <mode> is \"list\" or \"categories\". Overrides the
                         view_mode setting in the config file.
   --descriptors <file>  Load descriptor sidecar definitions from <file>
+  --remote <path>       Open <path> in remote mode. Remote windows use
+                        \"Save & pre-build\" and do not change the normal
+                        flake path.
   -h, --help            Print this help and exit
 
 A second launch raises the existing window and applies its --page and
---view values.";
+--view values. Each remote path has one window.";
 
 pub struct LaunchArgs {
     pub page: Option<Regex>,
@@ -25,6 +28,8 @@ pub struct LaunchArgs {
     pub descriptors: Option<String>,
     /// View override, from `--view <mode>`.
     pub view: Option<ViewMode>,
+    /// Remote flake path, from `--remote <path>`.
+    pub remote: Option<String>,
     /// Whether `--help` or `-h` was passed.
     pub help: bool,
 }
@@ -34,6 +39,7 @@ impl LaunchArgs {
         let mut page = None;
         let mut descriptors = None;
         let mut view = None;
+        let mut remote = None;
         let mut help = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -54,6 +60,11 @@ impl LaunchArgs {
                 view = Some(parse_view(&value)?);
             } else if let Some(value) = arg.strip_prefix("--view=") {
                 view = Some(parse_view(value)?);
+            } else if arg == "--remote" {
+                let value = args.next().ok_or("--remote requires a path")?;
+                remote = Some(value);
+            } else if let Some(value) = arg.strip_prefix("--remote=") {
+                remote = Some(value.to_string());
             } else {
                 return Err(format!("unknown argument: {arg}"));
             }
@@ -63,9 +74,15 @@ impl LaunchArgs {
                 page: None,
                 descriptors: None,
                 view: None,
+                remote: None,
                 help: true,
             });
         }
+        let remote = match remote {
+            Some(value) if !value.trim().is_empty() => Some(value),
+            Some(_) => return Err("--remote requires a path".to_string()),
+            None => None,
+        };
         let page = match page {
             Some(pattern) => Some(
                 Regex::new(&pattern).map_err(|error| format!("invalid --page regex: {error}"))?,
@@ -76,6 +93,7 @@ impl LaunchArgs {
             page,
             descriptors,
             view,
+            remote,
             help,
         })
     }
@@ -148,6 +166,28 @@ mod tests {
         assert!(parse(&["--page"]).is_err());
         assert!(parse(&["--descriptors"]).is_err());
         assert!(parse(&["--view"]).is_err());
+        assert!(parse(&["--remote"]).is_err());
+    }
+
+    #[test]
+    fn parses_remote_in_both_forms() {
+        assert_eq!(
+            parse(&["--remote", "/tmp/device"])
+                .unwrap()
+                .remote
+                .as_deref(),
+            Some("/tmp/device")
+        );
+        assert_eq!(
+            parse(&["--remote=/tmp/device"]).unwrap().remote.as_deref(),
+            Some("/tmp/device")
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_remote_path() {
+        assert_eq!(parse_err(&["--remote", "  "]), "--remote requires a path");
+        assert_eq!(parse_err(&["--remote="]), "--remote requires a path");
     }
 
     #[test]
@@ -175,7 +215,9 @@ mod tests {
         assert!(HELP.contains("visible menu"));
         assert!(HELP.contains("Flake Inputs"));
         assert!(HELP.contains("--view"));
+        assert!(HELP.contains("--remote"));
         assert!(HELP.contains("second launch raises"));
+        assert!(HELP.contains("Each remote path has one window"));
     }
 
     // INVENTORY: cli.1.3

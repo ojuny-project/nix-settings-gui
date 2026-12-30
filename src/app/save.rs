@@ -213,7 +213,7 @@ pub(super) fn save_all(app: &Rc<App>, tx: &Tx, rebuild: bool) {
             clear_busy(app);
             app.status.set_text(NOTHING_TO_SAVE);
             if empty_save_runs_rebuild(rebuild) {
-                run_rebuild(app);
+                run_post_save_build(app);
             }
             return;
         }
@@ -594,6 +594,61 @@ fn rebuild_spawn_error(error: &str) -> String {
     format!("Cannot start rebuild: {error}")
 }
 
+fn shell_quote(value: &str) -> String {
+    let mut quoted = String::from("'");
+    for character in value.chars() {
+        if character == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(character);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn prebuild_command(path: &str, host: &str) -> String {
+    let flake = if host.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}#{host}")
+    };
+    format!("nixos-rebuild build --flake {}", shell_quote(&flake))
+}
+
+fn prebuild_started_status() -> &'static str {
+    "Pre-build started in terminal"
+}
+
+fn prebuild_spawn_error(error: &str) -> String {
+    format!("Cannot start pre-build: {error}")
+}
+
+pub(super) fn run_post_save_build(app: &Rc<App>) {
+    if app.remote {
+        run_prebuild(app);
+    } else {
+        run_rebuild(app);
+    }
+}
+
+fn run_prebuild(app: &Rc<App>) {
+    let path = app.base.borrow().clone();
+    if path.is_empty() {
+        app.status.set_text("No remote flake open");
+        return;
+    }
+    let host = app.current_host.borrow().clone();
+    let command = prebuild_command(&path, &host);
+    let status = std::env::temp_dir().join(format!("nsg-prebuild-{}.status", std::process::id()));
+    let _ = std::fs::remove_file(&status);
+    let wrapped = rebuild_wrapped(&command, &status, "");
+    match spawn_in_terminal(app, &wrapped) {
+        Ok(()) => app.status.set_text(prebuild_started_status()),
+        Err(error) => app.status.set_text(&prebuild_spawn_error(&error)),
+    }
+}
+
 pub(super) fn run_rebuild(app: &Rc<App>) {
     let config = app.config.borrow();
     let command = match rebuild_command(&config) {
@@ -956,6 +1011,35 @@ mod tests {
             "reload; ",
         );
         assert!(guarded.contains("if [ \"$build_status\" = 0 ]"));
+    }
+
+    #[test]
+    fn remote_prebuild_uses_nixos_rebuild_build_and_the_selected_host() {
+        assert_eq!(
+            prebuild_command("/home/den/repos/remote/host-abcd1234", "host"),
+            "nixos-rebuild build --flake '/home/den/repos/remote/host-abcd1234#host'"
+        );
+        assert_eq!(
+            prebuild_command("/home/den/repos/remote/host-abcd1234", ""),
+            "nixos-rebuild build --flake '/home/den/repos/remote/host-abcd1234'"
+        );
+    }
+
+    #[test]
+    fn remote_prebuild_quotes_single_quotes_in_the_path() {
+        assert_eq!(
+            prebuild_command("/tmp/it's a flake", "host"),
+            "nixos-rebuild build --flake '/tmp/it'\\''s a flake#host'"
+        );
+    }
+
+    #[test]
+    fn remote_prebuild_status_and_error_are_distinct_from_rebuild() {
+        assert_eq!(prebuild_started_status(), "Pre-build started in terminal");
+        assert_eq!(
+            prebuild_spawn_error("no terminal"),
+            "Cannot start pre-build: no terminal"
+        );
     }
 
     #[test]

@@ -15,6 +15,10 @@ use super::state::{App, ControlRow, InsertButton, MenuPage, Tx};
 // scan and view
 // ---------------------------------------------------------------------------
 
+fn remembers_flake(remote: bool) -> bool {
+    !remote
+}
+
 pub(super) fn open_flake(app: &Rc<App>, tx: &Tx, path: &str) {
     *app.base.borrow_mut() = path.to_string();
     app.plugin_registry.reset();
@@ -23,8 +27,10 @@ pub(super) fn open_flake(app: &Rc<App>, tx: &Tx, path: &str) {
     app.input_check_cancel.borrow_mut().take();
     app.input_check_epoch.set(app.input_check_epoch.get() + 1);
     app.invalidate_wallpaper();
-    app.config.borrow_mut().remember(path);
-    let _ = app.config.borrow().save();
+    if remembers_flake(app.remote) {
+        app.config.borrow_mut().remember(path);
+        let _ = app.config.borrow().save();
+    }
     crate::nixd::warm(Some(path));
     let auto_sync = app.config.borrow().auto_git_sync;
     if auto_sync {
@@ -819,6 +825,12 @@ mod tests {
             Some("web-browser-symbolic")
         );
         assert_eq!(pick_icon_name(only_fallback, None), None);
+    }
+
+    #[test]
+    fn remote_windows_do_not_remember_the_flake_path() {
+        assert!(!remembers_flake(true));
+        assert!(remembers_flake(false));
     }
 
     // INVENTORY: dsl.8.7

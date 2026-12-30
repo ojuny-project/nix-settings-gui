@@ -8,9 +8,12 @@ model, and the flows that act on files.
 The stack reuses `nix-regedit`'s engine: the `rnix` scanner and record model,
 the `nixd` JSON-RPC client, and the span-patch plus `nixfmt` write path.
 
-One window exists per user session. A second launch raises the existing window
-and applies its `--page` value; it does not create a second window or a second
-message pump.
+The normal window exists once per user session. A second normal launch raises
+it and applies its `--page` value. `--remote <path>` opens a remote window for
+that canonical path: launching the same path again raises its window and
+applies `--page` and `--view`, while a different path creates another window.
+Each window has its own message pump, and remote windows do not write the
+normal `flake_path` or recents.
 
 ## 1. Window layout
 
@@ -186,6 +189,9 @@ launch that raises the open window.
 - Save & rebuild: saves, then spawns the rebuild (section 8). When declared
   inputs are missing, it shows a warning dialog and opens Flake Inputs instead
   of saving or rebuilding.
+- Save & pre-build: the remote-mode version of the same action. It replaces
+  Save & rebuild in a remote window and runs `nixos-rebuild build --flake`
+  without activating the system.
 - Git sync: pulls, offers a commit message when the tree is dirty, then commits
   and pushes (section 5).
 - A spinner shows while a save or rebuild runs. A second spinner shows while an
@@ -411,6 +417,11 @@ command, with the working directory set to the flake root. The app does not wait
 for the terminal to exit and does not manage privileges. If the save fails, the
 rebuild is not run.
 
+In a remote window, Save & pre-build follows the same input check and save
+order, then runs `nixos-rebuild build --flake <path>#<host>` in the configured
+terminal. The selected host is used when one is chosen. It never activates,
+runs the environment reload command, or shows the reload splash.
+
 ## 9. Add-file flow
 
 The Add file dialog picks:
@@ -443,7 +454,7 @@ which file or module the option is added to.
 | Shortcut | Action |
 |----------|--------|
 | Ctrl+S   | Save |
-| Ctrl+Shift+S | Save & rebuild |
+| Ctrl+Shift+S | Save & rebuild, or Save & pre-build in a remote window |
 | Ctrl+F   | Focus search |
 | Ctrl+R   | Reload from disk |
 | Esc      | Close (with unsaved prompt) |

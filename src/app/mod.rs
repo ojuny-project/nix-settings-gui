@@ -37,7 +37,7 @@ use dialogs::{open_add_file, open_configure};
 use enrich::query_current_page;
 use git::start_git_sync;
 use menu::{apply_page_pattern, ensure_page, open_flake, rebuild_menu_list, rebuild_view};
-use pump::{handle_msg, populate_flakes, NO_FLAKE_STATUS};
+use pump::{handle_msg, populate_flakes, populate_remote_flake, NO_FLAKE_STATUS};
 use save::{collect_edits, discard_changes, preview_changes, reload, run_changes_prompt, save_all};
 use state::{App, Msg, PackageService, PluginRegistryState, Tx};
 
@@ -97,6 +97,7 @@ fn build_ui(
     page_pattern: Option<Regex>,
     descriptors_path: Option<String>,
     view: Option<ViewMode>,
+    remote: bool,
 ) -> Rc<App> {
     let loaded_config = AppConfig::load();
     let view_mode = crate::config::effective_view_mode(view, loaded_config.view_mode);
@@ -339,7 +340,16 @@ fn build_ui(
         .build();
     let save_btn = gtk::Button::with_label("Save");
     save_btn.add_css_class("suggested-action");
-    let rebuild_btn = gtk::Button::with_label("Save & rebuild");
+    let rebuild_btn = gtk::Button::with_label(if remote {
+        "Save & pre-build"
+    } else {
+        "Save & rebuild"
+    });
+    rebuild_btn.set_tooltip_text(Some(if remote {
+        "Save, then pre-build this remote flake without activating it"
+    } else {
+        "Save, then rebuild this system"
+    }));
     let git_btn = gtk::Button::builder()
         .label("Git sync")
         .icon_name("emblem-synchronizing-symbolic")
@@ -427,6 +437,7 @@ fn build_ui(
 
     let app_state = Rc::new(App {
         window,
+        remote,
         title,
         flake_combo,
         search,
@@ -609,11 +620,6 @@ fn build_ui(
                 }
             });
     }
-    {
-        app_state.window.clone().connect_destroy(|_| {
-            crate::nixd::shutdown_nixd();
-        });
-    }
     app_state
 }
 
@@ -642,7 +648,9 @@ fn wire(
                     .unwrap_or_default();
                 if !path.is_empty() {
                     combo.set_tooltip_text(Some(&path));
-                    open_flake(&app, &tx, &path);
+                    if path != app.base.borrow().as_str() {
+                        open_flake(&app, &tx, &path);
+                    }
                 }
             }
         });
@@ -857,21 +865,85 @@ fn install_actions(app: &Rc<App>) {
     }
 }
 
-fn ensure_ui(
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum WindowKey {
+    Normal,
+    Remote(String),
+}
+
+fn window_target(remote: Option<&str>) -> Result<(WindowKey, Option<String>), String> {
+    let Some(path) = remote else {
+        return Ok((WindowKey::Normal, None));
+    };
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|error| format!("cannot open --remote path {path}: {error}"))?;
+    if !canonical.is_dir() {
+        return Err(format!(
+            "--remote path is not a directory: {}",
+            canonical.display()
+        ));
+    }
+    let path = canonical.display().to_string();
+    Ok((WindowKey::Remote(path.clone()), Some(path)))
+}
+
+fn spawn_window_pump(ui: &Rc<App>, rx: async_channel::Receiver<Msg>) {
+    let weak = Rc::downgrade(ui);
+    glib::MainContext::default().spawn_local(async move {
+        while let Ok(msg) = rx.recv().await {
+            let Some(app) = weak.upgrade() else {
+                break;
+            };
+            let tx = app.tx.clone();
+            handle_msg(&app, &tx, msg);
+        }
+    });
+}
+
+fn ensure_window(
     application: &adw::Application,
-    slot: &Rc<RefCell<Option<Rc<App>>>>,
-    tx: &Tx,
+    windows: &Rc<RefCell<HashMap<WindowKey, Rc<App>>>>,
+    key: WindowKey,
+    remote_path: Option<String>,
     page_pattern: Option<Regex>,
     descriptors_path: Option<String>,
     view: Option<ViewMode>,
 ) -> Rc<App> {
-    if let Some(ui) = slot.borrow().as_ref() {
+    if let Some(ui) = windows.borrow().get(&key) {
         return ui.clone();
     }
-    let ui = build_ui(application, tx, page_pattern, descriptors_path, view);
-    *slot.borrow_mut() = Some(ui.clone());
-    if let Some(path) = populate_flakes(&ui) {
-        open_flake(&ui, tx, &path);
+    let (tx, rx) = async_channel::unbounded::<Msg>();
+    let ui = build_ui(
+        application,
+        &tx,
+        page_pattern,
+        descriptors_path,
+        view,
+        remote_path.is_some(),
+    );
+    windows.borrow_mut().insert(key.clone(), ui.clone());
+    spawn_window_pump(&ui, rx);
+    let close_windows = windows.clone();
+    let close_key = key;
+    let close_ui = Rc::downgrade(&ui);
+    ui.window.connect_destroy(move |_| {
+        let empty = {
+            let mut open = close_windows.borrow_mut();
+            open.remove(&close_key);
+            open.is_empty()
+        };
+        if let Some(app) = close_ui.upgrade() {
+            app.watchers.borrow_mut().clear();
+        }
+        if empty {
+            crate::nixd::shutdown_nixd();
+        }
+    });
+    if let Some(path) = remote_path {
+        open_flake(&ui, &ui.tx, &path);
+        populate_remote_flake(&ui, &path);
+    } else if let Some(path) = populate_flakes(&ui) {
+        open_flake(&ui, &ui.tx, &path);
     } else {
         ui.status.set_text(NO_FLAKE_STATUS);
     }
@@ -896,39 +968,33 @@ fn forwarded_args(args: Vec<std::ffi::OsString>) -> Vec<String> {
 
 pub fn run(app: &adw::Application) -> glib::ExitCode {
     crate::nixd::init();
-    let (tx, rx) = async_channel::unbounded::<Msg>();
-    let ui: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
+    let windows: Rc<RefCell<HashMap<WindowKey, Rc<App>>>> = Rc::new(RefCell::new(HashMap::new()));
 
     {
-        let ui = ui.clone();
-        let tx = tx.clone();
-        glib::MainContext::default().spawn_local(async move {
-            while let Ok(msg) = rx.recv().await {
-                let app = ui.borrow().clone();
-                if let Some(app) = app {
-                    handle_msg(&app, &tx, msg);
-                }
-            }
-        });
-    }
-
-    {
-        let ui = ui.clone();
-        let tx = tx.clone();
+        let windows = windows.clone();
         app.connect_command_line(move |application, command_line| {
             let parsed = cli::LaunchArgs::parse(forwarded_args(command_line.arguments()));
-            let (page_pattern, descriptors_path, view) = match parsed {
-                Ok(args) => (args.page, args.descriptors, args.view),
+            let (page_pattern, descriptors_path, view, remote) = match parsed {
+                Ok(args) => (args.page, args.descriptors, args.view, args.remote),
                 Err(error) => {
                     eprintln!("nix-settings-gui: {error}");
                     command_line.set_exit_status(2);
                     return 2;
                 }
             };
-            let ui = ensure_ui(
+            let (key, remote_path) = match window_target(remote.as_deref()) {
+                Ok(target) => target,
+                Err(error) => {
+                    eprintln!("nix-settings-gui: {error}");
+                    command_line.set_exit_status(2);
+                    return 2;
+                }
+            };
+            let ui = ensure_window(
                 application,
-                &ui,
-                &tx,
+                &windows,
+                key,
+                remote_path,
                 page_pattern.clone(),
                 descriptors_path,
                 view,
@@ -946,10 +1012,17 @@ pub fn run(app: &adw::Application) -> glib::ExitCode {
     }
 
     {
-        let ui = ui.clone();
-        let tx = tx.clone();
+        let windows = windows.clone();
         app.connect_activate(move |application| {
-            let ui = ensure_ui(application, &ui, &tx, None, None, None);
+            let ui = ensure_window(
+                application,
+                &windows,
+                WindowKey::Normal,
+                None,
+                None,
+                None,
+                None,
+            );
             ui.window.present();
         });
     }
@@ -959,8 +1032,42 @@ pub fn run(app: &adw::Application) -> glib::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::forwarded_args;
+    use super::{forwarded_args, window_target, WindowKey};
     use std::ffi::OsString;
+
+    #[test]
+    fn normal_launch_uses_the_normal_window_key() {
+        assert_eq!(window_target(None).unwrap(), (WindowKey::Normal, None));
+    }
+
+    #[test]
+    fn remote_launch_uses_one_canonical_path_key() {
+        let root = std::env::temp_dir().join(format!(
+            "nsg-window-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("device")).unwrap();
+        let path = root.join("device");
+        let raw = path.display().to_string();
+        let canonical = std::fs::canonicalize(&path).unwrap().display().to_string();
+        let (first_key, first_path) = window_target(Some(&raw)).unwrap();
+        let (second_key, second_path) = window_target(Some(&raw)).unwrap();
+        assert_eq!(first_key, WindowKey::Remote(canonical.clone()));
+        assert_eq!(first_key, second_key);
+        assert_eq!(first_path.as_deref(), Some(canonical.as_str()));
+        assert_eq!(second_path, first_path);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn remote_launch_rejects_a_missing_path() {
+        let error = window_target(Some("/nonexistent/nsg/remote")).unwrap_err();
+        assert!(error.contains("cannot open --remote path"), "{error}");
+    }
 
     #[test]
     // INVENTORY: cli.6.3
