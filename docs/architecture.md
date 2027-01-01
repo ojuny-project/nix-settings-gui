@@ -25,7 +25,9 @@ main.rs
     config.rs   ~/.config/nix-settings-gui/config.json
     apply.rs    apply-command helpers: value substitution and shell quoting
     secureboot.rs  Secure Boot state, setup stages, and generated config
+    security_status.rs  read-only security status rows and state icons
   nix/options-to-json.nix  eval fallback that enumerates options
+  nix/security-status-to-json.nix  eval extractor for security status rows
 ```
 
 Each layer depends only on the ones below it. `app.rs` is the only module that
@@ -126,7 +128,12 @@ layer-shell is unavailable.
 `widgets/secureboot.rs`
 renders the Secure Boot card and `widgets/secureboot_wizard.rs` renders the
 stage-driven setup dialog; both use hooks so they stay free of process handling
-and file writes. A style editor can emit
+and file writes. `widgets/security_status.rs` renders the read-only
+`security-status` card; it asks the app's `SecurityStatus` hook for the rows
+evaluated by `metadata::security_status` through
+`nix/security-status-to-json.nix`, and its editor keeps the original value with
+no edits. The pure row model and state-icon mapping live in
+`src/security_status.rs`. A style editor can emit
 two staged edits, one for the value and one for its package option.
 Each editor owns a GTK root widget, reports whether it is `unchanged`, produces
 its `PendingEdit`s, and renders its value as a Nix literal. Serialization rules

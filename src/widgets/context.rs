@@ -82,6 +82,10 @@ pub type PasswordPromptHook = Rc<dyn Fn(Box<dyn FnOnce(Option<String>)>)>;
 pub type SecureBootStatus =
     Rc<dyn Fn(bool, Box<dyn FnOnce(Result<crate::secureboot::SecureBootState, String>)>)>;
 
+/// Evaluates the selected configuration's security status rows.
+pub type SecurityStatus =
+    Rc<dyn Fn(Box<dyn FnOnce(Result<Vec<crate::security_status::StatusRow>, String>)>)>;
+
 /// Writes the Lanzaboote configuration for the attached option.
 pub type SecureBootWrite =
     Rc<dyn Fn(crate::model::Record, crate::secureboot::SetupOptions) -> Result<String, String>>;
@@ -171,6 +175,8 @@ pub struct BuildContext {
     pub password_prompt: Option<PasswordPromptHook>,
     /// Reads live Secure Boot state.
     pub secureboot_status: Option<SecureBootStatus>,
+    /// Evaluates the selected configuration's security status rows.
+    pub security_status: Option<SecurityStatus>,
     /// Writes the Lanzaboote configuration for the attached option.
     pub secureboot_write: Option<SecureBootWrite>,
     /// Runs privileged Secure Boot commands.

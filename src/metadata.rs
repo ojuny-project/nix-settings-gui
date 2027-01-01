@@ -20,6 +20,10 @@ const DUX_PLUGIN_SETTINGS_TO_JSON: &str = include_str!("nix/dms-plugin-settings-
 /// config flake input when the target has no generated set.
 const WALLPAPERS_TO_JSON: &str = include_str!("nix/wallpapers-to-json.nix");
 
+/// An embedded copy of the security status extractor. It evaluates the
+/// selected configuration's security options into status rows.
+const SECURITY_STATUS_TO_JSON: &str = include_str!("nix/security-status-to-json.nix");
+
 /// Applies the registry extractor to its named arguments. The values arrive
 /// through the environment so no user path is interpolated into Nix source.
 const DUX_PLUGINS_APPLY: &str = r#"f: f {
@@ -33,6 +37,12 @@ const WALLPAPERS_APPLY: &str = r#"f: f {
   target = builtins.getEnv "NSG_TARGET";
   presetOption = builtins.getEnv "NSG_PRESET_OPTION";
   presetSource = builtins.getEnv "NSG_PRESET_SOURCE";
+}"#;
+
+/// Applies the security status extractor to its named arguments.
+const SECURITY_STATUS_APPLY: &str = r#"f: f {
+  flakePath = builtins.getEnv "NSG_FLAKE_PATH";
+  target = builtins.getEnv "NSG_TARGET";
 }"#;
 
 /// Applies the one-plugin settings extractor to its named arguments.
@@ -354,6 +364,21 @@ pub fn wallpaper_set(
         warning: warning.unwrap_or_default(),
         ..payload
     })
+}
+
+/// The evaluated security status rows for a target.
+pub fn security_status(
+    flake_path: &str,
+    target: &str,
+) -> Result<Vec<crate::security_status::StatusRow>, String> {
+    let path = std::env::temp_dir().join("nix-settings-gui-security-status-to-json.nix");
+    let _ = std::fs::write(&path, SECURITY_STATUS_TO_JSON);
+    let json = eval_script(
+        &path,
+        SECURITY_STATUS_APPLY,
+        &[("NSG_FLAKE_PATH", flake_path), ("NSG_TARGET", target)],
+    )?;
+    crate::security_status::parse(&json)
 }
 
 #[cfg(test)]

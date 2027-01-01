@@ -27,6 +27,7 @@ mod nixpkgs;
 mod pump;
 mod save;
 mod secureboot;
+mod security_status;
 mod state;
 mod view;
 mod wallpaper;
@@ -486,6 +487,8 @@ fn build_ui(
         secureboot_state: RefCell::new(None),
         secureboot_pending: RefCell::new(Vec::new()),
         secureboot_loading: Cell::new(false),
+        security_status_pending: RefCell::new(Vec::new()),
+        security_status_loading: Cell::new(false),
         input_checks: RefCell::new(HashMap::new()),
         input_rows: RefCell::new(HashMap::new()),
         input_checking: Cell::new(false),

@@ -156,6 +156,7 @@ pub(super) fn build_context(app: &Rc<App>) -> widgets::BuildContext {
     ctx.terminal_run = Some(super::secureboot::run_hook(app));
     ctx.secureboot_exec = Some(super::secureboot::exec_hook());
     ctx.secureboot_rebuild = Some(super::secureboot::rebuild_hook(app));
+    ctx.security_status = Some(super::security_status::status_hook(app));
     ctx.base = app.base.borrow().clone();
     ctx.wallpaper = Some(super::wallpaper::actions(app));
     ctx.file = Some(super::file::actions(app));

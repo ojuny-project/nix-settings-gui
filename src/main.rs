@@ -35,6 +35,8 @@ mod revision;
 mod scan;
 mod secureboot;
 #[allow(dead_code)]
+mod security_status;
+#[allow(dead_code)]
 mod templates;
 mod timing;
 #[allow(dead_code)]

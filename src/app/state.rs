@@ -78,6 +78,7 @@ pub(super) enum Msg {
         result: Result<(), String>,
     },
     SecureBootStatus(Result<crate::secureboot::SecureBootState, String>),
+    SecurityStatus(Result<Vec<crate::security_status::StatusRow>, String>),
 }
 
 pub(super) type Tx = async_channel::Sender<Msg>;
@@ -85,6 +86,10 @@ pub(super) type Tx = async_channel::Sender<Msg>;
 /// A pending Secure Boot status callback, run when the worker result arrives.
 pub(super) type SecureBootCallback =
     Box<dyn FnOnce(Result<crate::secureboot::SecureBootState, String>)>;
+
+/// A pending security status callback, run when the worker result arrives.
+pub(super) type SecurityStatusCallback =
+    Box<dyn FnOnce(Result<Vec<crate::security_status::StatusRow>, String>)>;
 
 /// A pending package-search result handler plus its request id, keyed in
 /// `PackageService::callbacks`.
@@ -284,6 +289,8 @@ pub(super) struct App {
         RefCell<Option<Result<crate::secureboot::SecureBootState, String>>>,
     pub(super) secureboot_pending: RefCell<Vec<SecureBootCallback>>,
     pub(super) secureboot_loading: Cell<bool>,
+    pub(super) security_status_pending: RefCell<Vec<SecurityStatusCallback>>,
+    pub(super) security_status_loading: Cell<bool>,
     pub(super) input_checks:
         RefCell<HashMap<String, Result<crate::flake_update::InputStatus, String>>>,
     /// The row widgets currently on the Flake Inputs page, so a progress

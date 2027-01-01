@@ -35,6 +35,7 @@ pub mod ref_suggest;
 pub mod revision;
 pub mod scan;
 pub mod secureboot;
+pub mod security_status;
 pub mod templates;
 pub mod timing;
 pub mod value;

@@ -271,7 +271,8 @@ pub fn literal_for_widget(widget: WidgetKind, value: &str) -> String {
         | WidgetKind::Color
         | WidgetKind::Font
         | WidgetKind::IconTheme
-        | WidgetKind::CursorTheme => string_literal(value),
+        | WidgetKind::CursorTheme
+        | WidgetKind::SecurityStatus => string_literal(value),
         WidgetKind::Facter => string_literal(value),
         WidgetKind::Path => path_literal(value),
         WidgetKind::Wallpaper => {

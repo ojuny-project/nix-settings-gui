@@ -40,6 +40,7 @@ pub(crate) mod nix;
 mod popout;
 mod secureboot;
 mod secureboot_wizard;
+mod security_status;
 pub(crate) mod server_modules;
 pub mod style_catalog;
 mod style_choice;
@@ -65,8 +66,8 @@ pub use context::BuildContext;
 pub(crate) use context::{
     ApplyHook, ChangeHook, FileActions, HasStagedEdits, IconActions, PackageSearch,
     PasswordPromptHook, PluginRegistryHook, PluginSettingsHook, SecureBootExec, SecureBootRebuild,
-    SecureBootRun, SecureBootStatus, SecureBootWrite, ServerModulesExec, ServerModulesReload,
-    WallpaperActions, WallpaperRequest, WallpaperSetHook,
+    SecureBootRun, SecureBootStatus, SecureBootWrite, SecurityStatus, ServerModulesExec,
+    ServerModulesReload, WallpaperActions, WallpaperRequest, WallpaperSetHook,
 };
 pub(crate) use details::InfoDetails;
 pub use dispatch::build;

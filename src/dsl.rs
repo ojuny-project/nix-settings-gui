@@ -296,6 +296,7 @@ pub enum WidgetKind {
     Facter,
     Docker,
     SecureBoot,
+    SecurityStatus,
     Mounts,
     ServerModules,
     Raw,
@@ -341,6 +342,7 @@ impl WidgetKind {
             "facter" => Self::Facter,
             "docker" => Self::Docker,
             "secureboot" | "secure-boot" => Self::SecureBoot,
+            "security-status" | "securitystatus" => Self::SecurityStatus,
             "mounts" | "mount" => Self::Mounts,
             "server-modules" | "servermodules" => Self::ServerModules,
             "raw" => Self::Raw,
@@ -1149,7 +1151,35 @@ mod tests {
             WidgetKind::parse("cursor-theme"),
             Some(WidgetKind::CursorTheme)
         );
+        assert_eq!(
+            WidgetKind::parse("security-status"),
+            Some(WidgetKind::SecurityStatus)
+        );
+        assert_eq!(
+            WidgetKind::parse("securitystatus"),
+            Some(WidgetKind::SecurityStatus)
+        );
         assert_eq!(WidgetKind::parse("no-such-widget"), None);
+    }
+
+    #[test]
+    fn security_status_widget_parses_from_its_annotation() {
+        assert_eq!(
+            WidgetKind::parse("security-status"),
+            Some(WidgetKind::SecurityStatus)
+        );
+        assert_eq!(
+            WidgetKind::parse("securitystatus"),
+            Some(WidgetKind::SecurityStatus)
+        );
+        assert_eq!(
+            WidgetKind::parse("  Security-Status  "),
+            Some(WidgetKind::SecurityStatus)
+        );
+        let spec = OptionSpec::from_directives(
+            &Directives::parse(r#"widget = "security-status"; label = "Security status";"#).unwrap(),
+        );
+        assert_eq!(spec.widget, Some(WidgetKind::SecurityStatus));
     }
 
     #[test]
@@ -1297,6 +1327,8 @@ mod tests {
             ("icons", WidgetKind::IconTheme),
             ("cursors", WidgetKind::CursorTheme),
             ("secure-boot", WidgetKind::SecureBoot),
+            ("security-status", WidgetKind::SecurityStatus),
+            ("securitystatus", WidgetKind::SecurityStatus),
             ("mount", WidgetKind::Mounts),
             ("server-modules", WidgetKind::ServerModules),
         ] {

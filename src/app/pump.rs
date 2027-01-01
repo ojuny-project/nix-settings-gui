@@ -560,6 +560,13 @@ pub(super) fn handle_msg(app: &Rc<App>, tx: &Tx, msg: Msg) {
                 done(result.clone());
             }
         }
+        Msg::SecurityStatus(result) => {
+            app.security_status_loading.set(false);
+            let pending: Vec<_> = app.security_status_pending.borrow_mut().drain(..).collect();
+            for done in pending {
+                done(result.clone());
+            }
+        }
     }
 }
 

@@ -191,6 +191,10 @@ pub enum Editor {
         toggle: gtk::Switch,
         keys_present: Rc<Cell<Option<bool>>>,
     },
+    SecurityStatus {
+        root: gtk::Box,
+        original: String,
+    },
     #[cfg(feature = "ojuny-widgets")]
     SysmonConfig {
         ui: Rc<super::sysmon::SysmonUi>,
@@ -242,6 +246,7 @@ impl Editor {
             Editor::Mounts { root, .. } => root.clone().upcast(),
             Editor::ServerModules { root, .. } => root.clone().upcast(),
             Editor::SecureBoot { root, .. } => root.clone().upcast(),
+            Editor::SecurityStatus { root, .. } => root.clone().upcast(),
             #[cfg(feature = "ojuny-widgets")]
             Editor::SysmonConfig { ui, .. } => ui.root(),
             Editor::Raw { root, .. } => root.clone().upcast(),
@@ -373,6 +378,7 @@ impl Editor {
             Editor::SecureBoot { toggle, .. } => {
                 if toggle.is_active() { "true" } else { "false" }.to_string()
             }
+            Editor::SecurityStatus { original, .. } => original.clone(),
             #[cfg(feature = "ojuny-widgets")]
             Editor::SysmonConfig { ui, .. } => ui.to_nix(),
             Editor::Raw { view, .. } => {
@@ -502,6 +508,7 @@ impl Editor {
                 super::server_modules::server_modules_value(&state) == state.config.baseline
             }
             Editor::SecureBoot { toggle, .. } => toggle.is_active() == truthy(original),
+            Editor::SecurityStatus { .. } => true,
             #[cfg(feature = "ojuny-widgets")]
             Editor::SysmonConfig { ui, original, .. } => ui.unchanged(original),
             Editor::Grid { state, .. } => {
@@ -554,6 +561,9 @@ impl Editor {
     /// The edits this control would make, empty when it is unchanged. A
     /// submodule emits one edit per nested control.
     pub fn edits(&self, record: &Record) -> Vec<PendingEdit> {
+        if let Editor::SecurityStatus { .. } = self {
+            return Vec::new();
+        }
         if let Editor::Users { .. } = self {
             return users::users_edits(self, record);
         }
@@ -743,6 +753,7 @@ impl Editor {
                 let update = update.clone();
                 toggle.connect_active_notify(move |_| update());
             }
+            Editor::SecurityStatus { .. } => {}
             #[cfg(feature = "ojuny-widgets")]
             Editor::SysmonConfig { ui, .. } => ui.set_on_change(update.clone()),
             Editor::Grid { state, .. } => {

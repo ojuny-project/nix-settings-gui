@@ -24,6 +24,7 @@ use super::monitors::build_monitors;
 use super::mounts::build_mounts;
 use super::nix::unwrap_modifiers;
 use super::secureboot::build_secureboot;
+use super::security_status::build_security_status;
 use super::server_modules::build_server_modules;
 use super::style_choice::PackageBinding;
 use super::submodule::{build_horizontal_submodule, build_submodule};
@@ -173,6 +174,7 @@ fn build_editor(record: &Record, type_str: Option<&str>, ctx: &BuildContext) -> 
         WidgetKind::Mounts => build_mounts(record, ctx),
         WidgetKind::ServerModules => build_server_modules(record, ctx),
         WidgetKind::SecureBoot => build_secureboot(record, ctx),
+        WidgetKind::SecurityStatus => build_security_status(record, ctx),
         WidgetKind::Raw => {
             let (view, root) = build_raw(value_text, spec);
             Editor::Raw { view, root }
@@ -444,7 +446,33 @@ mod tests {
             WidgetKind::parse("server-modules"),
             Some(WidgetKind::ServerModules)
         );
+        assert_eq!(
+            WidgetKind::parse("security-status"),
+            Some(WidgetKind::SecurityStatus)
+        );
+        assert_eq!(
+            WidgetKind::parse("securitystatus"),
+            Some(WidgetKind::SecurityStatus)
+        );
         assert_eq!(WidgetKind::parse("nope"), None);
+    }
+
+    #[test]
+    fn security_status_annotation_selects_the_security_status_widget() {
+        let mut record = Record {
+            value: "\"\"".to_string(),
+            segments: vec![
+                "ojuny".to_string(),
+                "security".to_string(),
+                "status".to_string(),
+            ],
+            ..Record::default()
+        };
+        record.spec.widget = Some(WidgetKind::SecurityStatus);
+        assert_eq!(
+            choose_widget(&record, Some("string")),
+            WidgetKind::SecurityStatus
+        );
     }
 
     // INVENTORY: dispatch.1.1

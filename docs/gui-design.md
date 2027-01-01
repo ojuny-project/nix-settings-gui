@@ -261,9 +261,9 @@ can be resolved. The special name `"all"` in a `systems` list matches every host
 
 Bespoke controls (`keybinds`, `monitors`, `layout`, `bar-presets`, `theme`,
 `wallpaper`, `font`, `icon-theme`, `cursor-theme`, `menu`, `plugins`, `bar`,
-`dock`, `users`, `facter`, `docker`, `secureboot`, `mounts`) render a
-configuration-specific UI for a single option, with their own add, remove, and
-reorder actions. The generic
+`dock`, `users`, `facter`, `docker`, `secureboot`, `security-status`, `mounts`)
+render a configuration-specific UI for a single option, with their own add,
+remove, and reorder actions. The `security-status` card is read-only. The generic
 controls (`keybinds`, `wallpaper`, `facter`, `docker`, and
 `grid-configuration`) take their schema from flat `@option` directives or from
 data files. `bar`, `dock`, `menu`, `plugins`, and the Dux grid profiles stay
@@ -309,6 +309,17 @@ mode, Secure Boot, setup mode, the key bundle, enrollment, vendor keys, the boot
 loader, ESP free space, Windows, and BitLocker. Warnings appear when Windows is
 present without Microsoft keys, when BitLocker is detected, or when the
 configured state and the live state disagree.
+
+The `security-status` control is a read-only status card titled from the option
+label (falling back to `Security status`). It evaluates the selected host's
+NixOS configuration through the `security-status-to-json.nix` extractor on a
+worker thread and shows one row per security topic: disk encryption, Secure
+Boot, firewall, SSH, remote desktop listener, automatic upgrades, update
+checker, audit daemon, and AppArmor. Each row shows its label, its evaluated
+status string, and a state icon (`emblem-ok-symbolic`, `dialog-warning-symbolic`,
+or `dialog-information-symbolic`). While evaluation runs the card shows
+`Checking...`; an evaluation failure or unavailable hook shows an error label.
+The editor never changes its placeholder assignment and emits no edits.
 
 The setup dialog is stage-driven rather than a fixed sequence. It derives the
 next step from live state: keys, configuration, rebuild, clearing the firmware

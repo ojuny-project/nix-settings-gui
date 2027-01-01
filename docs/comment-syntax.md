@@ -319,6 +319,7 @@ its own interface, such as a Dux Modular Shell or mango IPC call.
 | `docker` | Declarative container list with add, edit, and remove | container-name-keyed attribute set |
 | `mounts` | Mount table with an add row, a disk overview tree, and add/edit modals | mountpoint-keyed attribute set |
 | `secureboot` | Live firmware state, a Lanzaboote toggle, and a guided setup flow | `true` / `false` |
+| `security-status` | Read-only card of the evaluated security configuration | original value, unchanged |
 | `server-modules` | Repository configuration, module catalogue, preview tabs and installed pages | `ojuny.servermodules` attribute set |
 | `raw`       | Monospace Nix editor | verbatim value |
 
@@ -431,7 +432,28 @@ shape.
 | `docker` | a name-keyed container attribute set, e.g. `ojuny.patch.docker.containers` or `virtualisation.oci-containers.containers` | Defaults to `{ image; ports; volumes; environment; autoStart; }`. `imageField`, `portsField`, `volumesField`, `environmentField`, and `autoStartField` replace those names. Add, edit, and remove one container at a time; `environment` is edited as key/value text rows; absent fields stay absent and unknown fields are preserved. |
 | `mounts` | a mountpoint-keyed `fileSystems` attribute set, e.g. `fileSystems` or a user-owned subset | The table shows mount location, drive name, drive UUID and options with Edit, Remove and, where applicable, Migrate. The add row lists non-mounted partitions only, with a mount location field, Add mount, Automount all, Add tmpfs and Add bind mount. A modal collects the required owner, driver, subvolume, size or mode choices; Cancel prevents the add. Unpartitioned drives is a selectable tree of internal disks and unformatted partitions with one Modify button. A mountpoint must be absolute, must not be a duplicate, and must not resolve under `/`, `/nix`, `/boot`, `/efi`, `/bin`, `/lib`, `/var`, or `/etc`. |
 | `secureboot` | `boot.lanzaboote.enable` | Shows live UEFI state from `bootctl` and `sbctl`, edits the Lanzaboote toggle, and opens a guided setup flow. The flow adds the `lanzaboote` flake input, writes the remaining Lanzaboote options, and runs key setup. Existing keys are kept unless the user explicitly removes them. |
+| `security-status` | any placeholder string option, e.g. `ojuny.security.status` | Read-only. Evaluates the current flake target's NixOS configuration and renders a status card with rows for disk encryption, Secure Boot, firewall, SSH, remote desktop listener, automatic upgrades, update checker, audit daemon, and AppArmor. Each row shows a label, a status string, and a state icon. It never changes its assignment literal or emits edits. |
 | `server-modules` | `ojuny.servermodules` | Owns repository enable and priority, the duplicate policy, the available module catalogue, the preview tabs and the installed page actions. Reads the manifest at `manifestPath` and calls the `command` as the signed-in user with an argument vector. A missing command shows a warning banner and disables install, ensure, reinstall and remove. |
+
+The `security-status` widget attaches to a harmless placeholder assignment and
+is read-only:
+
+```nix
+/* @option widget = "security-status"; label = "Security status"; */
+ojuny.security.status = "";
+```
+
+The assignment's value is only a placeholder: the card evaluates the current
+flake target's NixOS configuration instead of parsing the literal. Disk
+encryption reports `encrypted (LUKS)` when `boot.initrd.luks.devices` is
+non-empty; Secure Boot reports `configured (Lanzaboote)` when
+`boot.lanzaboote.enable` is set; firewall, SSH, remote desktop listener,
+automatic upgrades, audit daemon, and AppArmor read their matching NixOS
+options; and the update checker reports `not available` when
+`services.simple-nix-update-gui.enable` is missing. While the evaluation runs
+the card shows `Checking...`; a failed evaluation or an unavailable hook shows
+an error label. Saving never writes this assignment because the editor always
+keeps the original value and yields no edits.
 
 The `server-modules` widget attaches to the complete `ojuny.servermodules`
 attribute set:
